@@ -15,12 +15,8 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            task: packageDmg
-            ext: dmg
             label: macos
           - os: windows-latest
-            task: packageMsi
-            ext: msi
             label: windows
     runs-on: ${{ matrix.os }}
 
@@ -34,20 +30,37 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build native installer (${{ matrix.task }})
+      - name: Build macOS DMG
+        if: matrix.label == 'macos'
         shell: bash
-        run: ./gradlew ${{ matrix.task }} --no-daemon
+        run: ./gradlew packageDmg --no-daemon
 
-      - name: Collect installer
+      - name: Build Windows portable app
+        if: matrix.label == 'windows'
+        shell: bash
+        run: ./gradlew createDistributable --no-daemon
+
+      - name: Collect macOS artifact
+        if: matrix.label == 'macos'
         shell: bash
         run: |
           mkdir -p dist
-          find build/compose/binaries -name '*.${{ matrix.ext }}' -exec cp {} 'dist/FitGirlArchive-${{ matrix.label }}.${{ matrix.ext }}' \;
+          find build/compose/binaries -name '*.dmg' -exec cp {} 'dist/FitGirlArchive-macos.dmg' \;
           ls -lh dist
+
+      - name: Zip Windows portable app
+        if: matrix.label == 'windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $app = Get-ChildItem -Path build/compose/binaries/main/app -Directory | Select-Object -First 1
+          if (-not $app) { throw 'createDistributable did not produce an app directory' }
+          Compress-Archive -Path $app.FullName -DestinationPath 'dist/FitGirlArchive-windows-portable.zip' -Force
+          Get-ChildItem dist
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.label }}-installer
+          name: ${{ matrix.label }}-app
           path: dist/*
           if-no-files-found: error
 

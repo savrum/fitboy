@@ -14,14 +14,15 @@ Runs on **Windows, macOS, and Linux** (Kotlin/JVM desktop target with shared KMP
 gradlew.bat run
 ```
 
-Build a native launcher for your OS:
+Build a native app for your OS:
 
 ```bash
-./gradlew package          # current OS
-./gradlew packageDmg       # macOS
-./gradlew packageMsi       # Windows
-./gradlew packageDeb       # Linux
+./gradlew package              # current OS installer
+./gradlew packageDmg           # macOS DMG
+./gradlew createDistributable  # portable app folder (Windows: zip it and run FitGirlArchive.exe)
+./gradlew packageDeb           # Linux DEB
 ```
+Windows releases ship as **FitGirlArchive-windows-portable.zip** — unzip and run `FitGirlArchive\FitGirlArchive.exe` (bundled JRE, no install or admin rights needed).
 
 Verify live scraping (pagination, search, cover images, magnet extraction, TorBox error handling):
 
@@ -41,6 +42,7 @@ Paste your key into the **TorBox API key** field in the top bar. It is stored lo
 4. **Add to TorBox** — `TorBoxClient.addMagnet(...)` calls `POST /v1/api/torrents/createtorrent` with `multipart/form-data` (`magnet`, `name`, `add_only_if_cached`). The result shows the TorBox torrent ID or an API error. Enable **Only add if cached** to skip uncached torrents.
 5. **Select files → JDownloader** — after adding (or when cached), file names/sizes are loaded from TorBox (`checkcached?list_files=true` or `mylist?id=...`). Check/uncheck the files you want and click **Send selected to JDownloader**. `JDownloaderClient.addLinks(...)` calls JD2's local API `/linkgrabberv2/addLinks` with one `requestdl?token=...&torrent_id=...&file_id=...&redirect=true&append_name=true` permalink per checked file, with the game title as package name. *These permalinks contain your TorBox API key — don't share them; resetting the key revokes them.*
 6. **JD download monitor** — the **JDownloader** tab polls `/downloadsV2/queryPackages` and `/downloadsV2/queryLinks` every 2.5 s, showing per-package and per-file progress, speed, ETA, status and destination folder.
+   - **Folder handling:** leave *JD download folder* blank to use JD2's own default. If you set a path, the app checks/creates the folder locally before sending, normalizes Windows paths, and sets `overwritePackagizerRules: true` so JD2 actually uses it instead of failing with *folder not found*. Links are sent in batches of 15, and JD's structured API error responses are surfaced verbatim.
 7. **Silent install (Windows only)** — choose the downloaded `setup.exe`, an install folder, and installer type (Inno Setup `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=... /LOG=...` or NSIS `/S /D=...`). The exact command is previewed before clicking **Run silent install**; output is logged to `~/.fitgirl-archive/<name>-install.log`. Most (not all) FitGirl repacks use Inno Setup — custom `[Code]` prompts or selective components can still block, so test new repacks first.
 
 ## JDownloader 2 setup (Windows / macOS / Linux)

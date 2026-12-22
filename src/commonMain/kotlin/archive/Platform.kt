@@ -23,6 +23,12 @@ expect fun pickFile(title: String): String?
 
 expect fun pickDirectory(title: String): String?
 
+expect fun directoryExists(path: String): Boolean
+
+expect fun createDirectory(path: String): Boolean
+
+expect fun normalizeDirectory(path: String): String
+
 expect fun revealPath(path: String)
 
 expect fun isSilentInstallSupported(): Boolean

@@ -307,13 +307,23 @@ private fun JdMonitorScreen(vm: ArchiveViewModel) {
             OutlinedTextField(
                 value = vm.jdDownloadDir,
                 onValueChange = { vm.updateJdDownloadDir(it) },
-                label = { Text("JD download folder (optional — applies to new links)") },
+                label = { Text("JD download folder (blank = JD2 default)") },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
             )
             OutlinedButton(onClick = { pickDirectory("JDownloader download folder")?.let { vm.updateJdDownloadDir(it) } }) {
                 Text("Browse")
             }
+            if (vm.jdDownloadDir.isNotBlank() && !directoryExists(vm.jdDownloadDir)) {
+                OutlinedButton(onClick = { vm.createJdDownloadDir() }) { Text("Create folder") }
+            }
+        }
+        if (vm.jdDownloadDir.isNotBlank() && !directoryExists(vm.jdDownloadDir)) {
+            Text(
+                "Folder '${vm.jdDownloadDir}' does not exist yet. Click Create folder, pick another, or clear it to use JD2's default.",
+                style = MaterialTheme.typography.bodySmall,
+                color = PendingAmber,
+            )
         }
         Text(
             if (vm.jdReachable) "● Connected — ${vm.jdPackages.size} package(s), ${vm.jdLinks.size} file(s)"
@@ -489,13 +499,23 @@ private fun FileSelectionPanel(vm: ArchiveViewModel) {
                     OutlinedTextField(
                         value = vm.jdDownloadDir,
                         onValueChange = { vm.updateJdDownloadDir(it) },
-                        label = { Text("JD download folder (optional)") },
+                        label = { Text("JD download folder (blank = JD2 default)") },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedButton(onClick = { pickDirectory("JDownloader download folder")?.let { vm.updateJdDownloadDir(it) } }) {
                         Text("Browse")
                     }
+                    if (vm.jdDownloadDir.isNotBlank() && !directoryExists(vm.jdDownloadDir)) {
+                        OutlinedButton(onClick = { vm.createJdDownloadDir() }) { Text("Create folder") }
+                    }
+                }
+                if (vm.jdDownloadDir.isNotBlank() && !directoryExists(vm.jdDownloadDir)) {
+                    Text(
+                        "Folder does not exist — click Create folder or clear it to use JD2's default.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PendingAmber,
+                    )
                 }
                 Button(
                     onClick = { vm.sendSelectedToJd() },

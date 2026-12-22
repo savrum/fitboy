@@ -64,7 +64,7 @@ compose.desktop {
         mainClass = "archive.MainKt"
 
         nativeDistributions {
-            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
+            targetFormats(TargetFormat.Dmg, TargetFormat.Deb)
             packageName = "FitGirlArchive"
             packageVersion = "1.0.0"
             description = "Personal offline game archive browser and TorBox downloader"

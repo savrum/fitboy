@@ -103,6 +103,15 @@ actual fun pickDirectory(title: String): String? = onEdt {
         ?.let { chooser.selectedFile.absolutePath }
 }
 
+actual fun directoryExists(path: String): Boolean =
+    path.isNotBlank() && File(path).takeIf { it.exists() }?.isDirectory == true
+
+actual fun createDirectory(path: String): Boolean =
+    path.isNotBlank() && runCatching { File(path).mkdirs() }.getOrDefault(false)
+
+actual fun normalizeDirectory(path: String): String =
+    File(path).absoluteFile.normalize().path
+
 actual fun revealPath(path: String) {
     val os = System.getProperty("os.name").lowercase()
     val command = when {

@@ -128,8 +128,45 @@ class ArchiveViewModel(
     }
 
     fun updateJdDownloadDir(value: String) {
-        jdDownloadDir = value
-        saveSetting("jdDownloadDir", value.trim())
+        val raw = value.trim()
+        jdDownloadDir = raw
+        saveSetting("jdDownloadDir", raw)
+        if (raw.isNotBlank() && !directoryExists(raw)) {
+            jdActionMessage = "Folder does not exist: $raw — click Create folder or leave blank to use JD2's default."
+        } else {
+            jdActionMessage = null
+        }
+    }
+
+    fun createJdDownloadDir() {
+        val raw = jdDownloadDir.trim()
+        if (raw.isEmpty()) return
+        if (createDirectory(raw)) {
+            jdDownloadDir = normalizeDirectory(raw)
+            saveSetting("jdDownloadDir", jdDownloadDir)
+            jdActionMessage = "Created folder: $jdDownloadDir"
+        } else {
+            jdActionMessage = "Could not create folder: $raw (check drive/permissions)"
+        }
+    }
+
+    /** Returns a normalized existing folder path, "" for JD2's default, or null on error. */
+    private fun ensureJdFolder(): String? {
+        val raw = jdDownloadDir.trim()
+        if (raw.isEmpty()) return ""
+        if (!directoryExists(raw)) {
+            if (!createDirectory(raw)) {
+                jdActionMessage = "JDownloader download folder not found and could not be created: $raw. " +
+                    "Use Create folder, pick an existing folder, or leave blank to use JD2's default."
+                return null
+            }
+        }
+        val normalized = normalizeDirectory(raw)
+        if (normalized != raw) {
+            jdDownloadDir = normalized
+            saveSetting("jdDownloadDir", normalized)
+        }
+        return normalized
     }
 
     fun updateInstallDir(value: String) {
@@ -151,7 +188,7 @@ class ArchiveViewModel(
                         jdStatus = null
                     }.onFailure { e ->
                         jdReachable = false
-                        jdStatus = friendlyError(e)
+                        jdStatus = jdDiagnostic(e)
                         jdLinks = emptyList()
                         jdPackages = emptyList()
                     }
@@ -164,14 +201,29 @@ class ArchiveViewModel(
     fun testJdConnection() {
         scope.launch {
             jdBusy = true
-            val ok = jd.isReachable()
+            val result = runCatching { jd.isReachable() }
+            val ok = result.getOrDefault(false)
             jdReachable = ok
             jdActionMessage = if (ok) {
                 "Connected to JDownloader at $jdBaseUrl"
             } else {
-                "Cannot reach JDownloader at $jdBaseUrl — enable Settings > Advanced Settings > RemoteAPI: Deprecated API (default port 3128)"
+                val cause = result.exceptionOrNull()?.let { jdDiagnostic(it) }
+                    ?: "no response from $jdBaseUrl"
+                "Cannot use JDownloader: $cause"
             }
             jdBusy = false
+        }
+    }
+
+    private fun jdDiagnostic(e: Throwable): String {
+        val msg = e.message.orEmpty()
+        return when {
+            "Connection refused" in msg || "ConnectException" in e::class.simpleName.orEmpty() ->
+                "JDownloader is not listening at $jdBaseUrl — start JD2 and check the API port"
+            "404" in msg || "API_INTERFACE_NOT_FOUND" in msg || "API_COMMAND_NOT_FOUND" in msg ->
+                "Deprecated API is disabled — in JD2: Settings > Advanced Settings > RemoteAPI: Deprecated API, then restart JD2"
+            e is JdApiException -> msg
+            else -> msg.take(250).ifEmpty { e::class.simpleName ?: "unknown error" }
         }
     }
 
@@ -396,18 +448,23 @@ class ArchiveViewModel(
                 return
             }
         }
+        val folder = ensureJdFolder()
+        if (folder == null) {
+            jdBusy = false
+            return
+        }
         val chosen = torrentFiles.filter { it.id in selectedFileIds }
         jdBusy = true
         jdActionMessage = null
         scope.launch {
             try {
                 val links = chosen.map { torbox.downloadLink(torrentId, it.id) }
-                jd.addLinks(links, packageName = details.title, destinationFolder = jdDownloadDir)
-                jdActionMessage = "Sent ${links.size} selected file(s) to JDownloader" +
-                    if (jdDownloadDir.isNotBlank()) " ($jdDownloadDir)" else ""
+                val sent = jd.addLinks(links, packageName = details.title, destinationFolder = folder)
+                jdActionMessage = "Sent $sent selected file(s) to JDownloader" +
+                    if (folder.isEmpty()) " (JD2 default folder)" else " ($folder)"
                 jdReachable = true
             } catch (e: Exception) {
-                jdActionMessage = "JDownloader error: ${friendlyError(e)} — enable RemoteAPI: Deprecated API (port 3128)."
+                jdActionMessage = "JDownloader error: ${jdDiagnostic(e)}"
             } finally {
                 jdBusy = false
             }
