@@ -1,0 +1,123 @@
+package archive
+
+import kotlinx.serialization.Serializable
+
+data class GameSummary(
+    val title: String,
+    val url: String,
+    val imageUrl: String,
+    val category: String? = null,
+    val date: String? = null,
+)
+
+data class MagnetLink(
+    val url: String,
+    val hash: String,
+    val source: String?,
+)
+
+data class GameDetails(
+    val title: String,
+    val url: String,
+    val imageUrl: String?,
+    val magnets: List<MagnetLink>,
+    val info: Map<String, String>,
+    val screenshots: List<String>,
+) {
+    val primaryMagnet: MagnetLink? get() = magnets.firstOrNull()
+    val infoHash: String? get() = primaryMagnet?.hash
+}
+
+data class PageResult(
+    val games: List<GameSummary>,
+    val currentPage: Int,
+    val totalPages: Int,
+) {
+    val hasNext: Boolean get() = currentPage < totalPages
+    val hasPrev: Boolean get() = currentPage > 1
+}
+
+enum class CacheState { UNKNOWN, CHECKING, CACHED, NOT_CACHED, NO_KEY, ERROR }
+
+data class TorBoxAddResult(
+    val success: Boolean,
+    val detail: String,
+    val torrentId: Long? = null,
+    val hash: String? = null,
+    val errorCode: String? = null,
+)
+
+@Serializable
+data class TorBoxEnvelope<T>(
+    val success: Boolean = false,
+    val error: String? = null,
+    val detail: String? = null,
+    val data: T? = null,
+)
+
+@Serializable
+data class TorBoxAddData(
+    val hash: String? = null,
+    val torrent_id: Long? = null,
+    val auth_id: String? = null,
+)
+
+@Serializable
+data class TorBoxFile(
+    val id: Long,
+    val name: String,
+    val size: Long = 0,
+    val short_name: String? = null,
+)
+
+@Serializable
+data class JdLink(
+    val name: String? = null,
+    val uuid: Long? = null,
+    val packageUUID: Long? = null,
+    val bytesLoaded: Long? = null,
+    val bytesTotal: Long? = null,
+    val speed: Double? = null,
+    val eta: Long? = null,
+    val status: String? = null,
+    val finished: Boolean? = null,
+    val running: Boolean? = null,
+    val skipped: Boolean? = null,
+    val host: String? = null,
+    val extractionStatus: String? = null,
+)
+
+@Serializable
+data class JdPackage(
+    val name: String? = null,
+    val uuid: Long? = null,
+    val bytesLoaded: Long? = null,
+    val bytesTotal: Long? = null,
+    val speed: Double? = null,
+    val eta: Long? = null,
+    val status: String? = null,
+    val finished: Boolean? = null,
+    val running: Boolean? = null,
+    val childCount: Int? = null,
+    val saveTo: String? = null,
+)
+
+enum class InstallerKind { INNO_SETUP, NSIS }
+
+data class InstallResult(
+    val success: Boolean,
+    val message: String,
+    val exitCode: Int? = null,
+)
+
+fun formatBytes(bytes: Long): String {
+    if (bytes <= 0) return "0 B"
+    val units = listOf("B", "KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var index = 0
+    while (value >= 1024 && index < units.lastIndex) {
+        value /= 1024
+        index++
+    }
+    return "%.1f %s".format(value, units[index])
+}

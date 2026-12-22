@@ -1,0 +1,69 @@
+# FitGirl Archive (Kotlin Multiplatform Desktop)
+
+A small Compose Multiplatform desktop app for browsing/searching the public FitGirl Repacks catalogue and sending a repack's magnet link to TorBox via its API. Intended for personal offline archiving of games you own.
+
+Runs on **Windows, macOS, and Linux** (Kotlin/JVM desktop target with shared KMP common code). JDK 21+ is required to build; the Gradle wrapper is included.
+
+## Run
+
+```bash
+# macOS / Linux
+./gradlew run
+
+# Windows
+gradlew.bat run
+```
+
+Build a native launcher for your OS:
+
+```bash
+./gradlew package          # current OS
+./gradlew packageDmg       # macOS
+./gradlew packageMsi       # Windows
+./gradlew packageDeb       # Linux
+```
+
+Verify live scraping (pagination, search, cover images, magnet extraction, TorBox error handling):
+
+```bash
+./gradlew smokeTest
+```
+
+## TorBox API key
+
+Paste your key into the **TorBox API key** field in the top bar. It is stored locally in `~/.fitgirl-archive/api-key.txt` (or set the `TORBOX_API_KEY` environment variable, which takes precedence). Treat the key like a password — it grants full access to your TorBox account.
+
+## How it works
+
+1. **Home / search** — `FitGirlScraper.fetchPage(page, query)` parses the WordPress listing (`?s=` for search, `/page/N/` for pagination), showing vertical 3:4 posters, titles, categories and dates. Announcements and update digests are filtered out. The first 5 pages load on launch (page 1 immediately, pages 2–5 in parallel), and further pages load automatically as you scroll to the bottom of the grid (with a *Load more* fallback). Poster aspect ratio comes from `assets/sample_poster.jpg` (375×500 → 0.75), a real FitGirl cover.
+2. **Game detail** — clicking a card fetches the post page, parses metadata (genres, company, languages, original/repack size), screenshots and all magnet links (deduplicated by info hash; the primary 1337x magnet is used first).
+3. **Cached status** — `TorBoxClient.checkCached(hash)` calls `GET /v1/api/torrents/checkcached?hash=...&format=object`. A green **Cached on TorBox** badge appears if available, otherwise **Not cached**. The optional **Check cache on cards** checkbox resolves hashes for the visible page so badges appear in the grid too.
+4. **Add to TorBox** — `TorBoxClient.addMagnet(...)` calls `POST /v1/api/torrents/createtorrent` with `multipart/form-data` (`magnet`, `name`, `add_only_if_cached`). The result shows the TorBox torrent ID or an API error. Enable **Only add if cached** to skip uncached torrents.
+5. **Select files → JDownloader** — after adding (or when cached), file names/sizes are loaded from TorBox (`checkcached?list_files=true` or `mylist?id=...`). Check/uncheck the files you want and click **Send selected to JDownloader**. `JDownloaderClient.addLinks(...)` calls JD2's local API `/linkgrabberv2/addLinks` with one `requestdl?token=...&torrent_id=...&file_id=...&redirect=true&append_name=true` permalink per checked file, with the game title as package name. *These permalinks contain your TorBox API key — don't share them; resetting the key revokes them.*
+6. **JD download monitor** — the **JDownloader** tab polls `/downloadsV2/queryPackages` and `/downloadsV2/queryLinks` every 2.5 s, showing per-package and per-file progress, speed, ETA, status and destination folder.
+7. **Silent install (Windows only)** — choose the downloaded `setup.exe`, an install folder, and installer type (Inno Setup `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=... /LOG=...` or NSIS `/S /D=...`). The exact command is previewed before clicking **Run silent install**; output is logged to `~/.fitgirl-archive/<name>-install.log`. Most (not all) FitGirl repacks use Inno Setup — custom `[Code]` prompts or selective components can still block, so test new repacks first.
+
+## JDownloader 2 setup (Windows / macOS / Linux)
+
+JD2 is controlled externally, not embedded. In JD2: **Settings → Advanced Settings → search `RemoteAPI` → enable `Deprecated API` → restart JD2** (default `http://127.0.0.1:3128`, loopback-only and unauthenticated). Set the URL in the app's *JDownloader* tab and click **Test**.
+
+You do **not** need to enter your TorBox key into JD2's TorBox plugin — the app hands JD file-specific TorBox CDN permalinks. If you also want JD's TorBox plugin, add `torbox.app` under *Add Premium Account* in JD2 (one-time manual setup).
+
+## Structure
+
+```
+src/commonMain/kotlin/archive/
+  Models.kt            # data classes + TorBox response envelopes
+  Platform.kt          # expect declarations (HTTP client, API key storage, clipboard, browser)
+  FitGirlScraper.kt    # Ktor + KSoup HTML parsing (listing, search, detail, magnets)
+  TorBoxClient.kt      # TorBox v1 checkcached, createtorrent, file lists, requestdl permalinks
+  JDownloaderClient.kt # JD2 local Deprecated API: addLinks, queryPackages, queryLinks
+  ArchiveViewModel.kt  # UI state, coroutines, cache map, JD polling
+  App.kt               # Compose Multiplatform UI (catalogue, detail, JD monitor)
+src/desktopMain/kotlin/archive/
+  Platform.kt          # OkHttp engine, local file settings, AWT clipboard/browser
+  Main.kt              # desktop entry point + Coil image loader
+src/desktopMain/kotlin/archive/
+  SmokeTest.kt         # live parser / API smoke check
+```
+
