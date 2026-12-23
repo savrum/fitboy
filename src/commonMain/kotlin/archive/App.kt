@@ -86,6 +86,9 @@ fun App(vm: ArchiveViewModel) {
                     TextButton(onClick = { vm.activeTab = AppTab.CATALOGUE }) {
                         Text((if (vm.activeTab == AppTab.CATALOGUE) "▸ " else "") + "Catalogue")
                     }
+                    TextButton(onClick = { vm.activeTab = AppTab.TORRENT_SEARCH }) {
+                        Text((if (vm.activeTab == AppTab.TORRENT_SEARCH) "▸ " else "") + "Torrent Search")
+                    }
                     TextButton(onClick = { vm.activeTab = AppTab.JD_MONITOR }) {
                         Text((if (vm.activeTab == AppTab.JD_MONITOR) "▸ " else "") + "JDownloader" +
                             if (vm.jdReachable) "  ●" else "  ○")
@@ -94,6 +97,7 @@ fun App(vm: ArchiveViewModel) {
                 }
                 when (vm.activeTab) {
                     AppTab.CATALOGUE -> HomeScreen(vm)
+                    AppTab.TORRENT_SEARCH -> TorrentSearchScreen(vm)
                     AppTab.JD_MONITOR -> JdMonitorScreen(vm)
                 }
             }
@@ -265,6 +269,192 @@ private fun LoadMoreFooter(vm: ArchiveViewModel) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             )
+        }
+    }
+}
+
+@Composable
+private fun TorrentSearchScreen(vm: ArchiveViewModel) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Torrent Search", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(
+            "Queries a local Jackett (Torznab XML, 'all' indexer) or Prowlarr (JSON search API) instance. " +
+                "Configure your indexers in its web UI first; results flow into TorBox cache check, add, and JD file selection.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = { vm.updateTorznabBackend(TorznabBackend.JACKETT) },
+                enabled = vm.torznabBackend != TorznabBackend.JACKETT,
+            ) { Text("Jackett") }
+            OutlinedButton(
+                onClick = { vm.updateTorznabBackend(TorznabBackend.PROWLARR) },
+                enabled = vm.torznabBackend != TorznabBackend.PROWLARR,
+            ) { Text("Prowlarr") }
+            OutlinedTextField(
+                value = vm.torznabBaseUrl,
+                onValueChange = { vm.updateTorznabBaseUrl(it) },
+                label = { Text("Indexer API URL") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+                value = vm.torznabApiKey,
+                onValueChange = { vm.updateTorznabApiKey(it) },
+                label = { Text("Indexer API key") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.width(220.dp),
+            )
+            OutlinedButton(onClick = { vm.testTorznabConnection() }, enabled = !vm.torrentSearching) { Text("Test") }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            OutlinedTextField(
+                value = vm.torrentQuery,
+                onValueChange = { vm.torrentQuery = it },
+                label = { Text("Search torrents by game name") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            Button(onClick = { vm.searchTorrents() }, enabled = vm.torrentQuery.isNotBlank() && !vm.torrentSearching) {
+                Text(if (vm.torrentSearching) "Searching..." else "Search")
+            }
+        }
+        if (vm.torrentSearching) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Accent)
+        vm.torrentStatus?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = CachedGreen)
+        }
+        vm.torrentError?.let { ErrorBanner(it, onDismiss = { vm.clearTorrentError() }) }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(vm.torrentResults, key = { it.key }) { result ->
+                TorrentResultCard(vm, result)
+            }
+            if (vm.torrentResults.isEmpty() && !vm.torrentSearching) {
+                item {
+                    Text(
+                        "No results yet. Enter a game name and click Search.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TorrentResultCard(vm: ArchiveViewModel, result: TorrentResult) {
+    val cache = result.infoHash?.let { vm.searchCacheStates[it.lowercase()] } ?: CacheState.UNKNOWN
+    val files = vm.searchFiles[result.key].orEmpty()
+    val selected = vm.searchSelectedFiles[result.key].orEmpty()
+    val message = vm.searchMessages[result.key]
+
+    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    result.title,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                CacheBadge(cache, compact = true)
+            }
+            val meta = buildList {
+                result.indexer?.let { add(it) }
+                if (result.sizeBytes > 0) add(formatBytes(result.sizeBytes))
+                result.seeders?.let { add("S:$it") }
+                result.leechers?.let { add("L:$it") }
+            }.joinToString(" · ")
+            if (meta.isNotEmpty()) {
+                Text(
+                    meta,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { vm.addTorrentResultToTorBox(result) },
+                    enabled = vm.apiKey.isNotBlank() && result.key !in vm.searchTorrentIds,
+                ) { Text(if (result.key in vm.searchTorrentIds) "Added to TorBox" else "Add to TorBox") }
+                OutlinedButton(onClick = { copyToClipboard(result.magnetUrl) }) { Text("Copy magnet") }
+                if (!result.downloadUrl.isNullOrBlank()) {
+                    TextButton(onClick = { copyToClipboard(result.downloadUrl) }) { Text("Copy .torrent URL") }
+                }
+            }
+            if (message != null) {
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = when {
+                        message.contains("Added") || message.contains("Sent") -> CachedGreen
+                        message.contains("error", ignoreCase = true) || message.contains("failed", ignoreCase = true) -> ErrorRed
+                        else -> PendingAmber
+                    },
+                )
+            }
+            if (files.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { vm.selectAllSearchFiles(result.key, true) }) { Text("Select all") }
+                    TextButton(onClick = { vm.selectAllSearchFiles(result.key, false) }) { Text("None") }
+                    Text(
+                        "${selected.size} / ${files.size} files",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                    )
+                }
+                Column(modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+                    files.forEach { file ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { vm.toggleSearchFile(result.key, file.id) }
+                                .padding(vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = file.id in selected,
+                                onCheckedChange = { vm.toggleSearchFile(result.key, file.id) },
+                            )
+                            Text(
+                                file.name,
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                formatBytes(file.size),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = { vm.sendSearchFilesToJd(result) },
+                        enabled = selected.isNotEmpty() && !vm.jdBusy,
+                    ) { Text("Send selected to JDownloader") }
+                    TextButton(onClick = { vm.activeTab = AppTab.JD_MONITOR }) { Text("Open JD monitor →") }
+                }
+            }
         }
     }
 }

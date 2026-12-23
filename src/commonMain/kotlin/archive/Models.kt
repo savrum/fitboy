@@ -102,6 +102,21 @@ data class JdPackage(
     val saveTo: String? = null,
 )
 
+enum class TorznabBackend { JACKETT, PROWLARR }
+
+data class TorrentResult(
+    val title: String,
+    val magnetUrl: String,
+    val infoHash: String?,
+    val sizeBytes: Long = 0,
+    val seeders: Int? = null,
+    val leechers: Int? = null,
+    val indexer: String? = null,
+    val downloadUrl: String? = null,
+) {
+    val key: String get() = infoHash?.lowercase() ?: magnetUrl
+}
+
 enum class InstallerKind { INNO_SETUP, NSIS }
 
 data class InstallResult(

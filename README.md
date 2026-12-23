@@ -45,6 +45,19 @@ Paste your key into the **TorBox API key** field in the top bar. It is stored lo
    - **Folder handling:** leave *JD download folder* blank to use JD2's own default. If you set a path, the app checks/creates the folder locally before sending, normalizes Windows paths, and sets `overwritePackagizerRules: true` so JD2 actually uses it instead of failing with *folder not found*. Links are sent in batches of 15, and JD's structured API error responses are surfaced verbatim.
 7. **Silent install (Windows only)** — choose the downloaded `setup.exe`, an install folder, and installer type (Inno Setup `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=... /LOG=...` or NSIS `/S /D=...`). The exact command is previewed before clicking **Run silent install**; output is logged to `~/.fitgirl-archive/<name>-install.log`. Most (not all) FitGirl repacks use Inno Setup — custom `[Code]` prompts or selective components can still block, so test new repacks first.
 
+## Torrent Search (Jackett / Prowlarr)
+
+TorBox has **no public torrent search API** (`/v1/api/downloads/search` only searches your own account). The **Torrent Search** tab therefore queries a local indexer proxy:
+
+1. Install **Jackett** (`http://127.0.0.1:9117`, Windows installer) or **Prowlarr** (`http://127.0.0.1:9696`, Windows installer) and add your public indexers in its web UI.
+2. In the app's *Torrent Search* tab pick the backend, set the URL and indexer API key, and click **Test**.
+   - **Jackett** queries `/api/v2.0/Indexers/all/Search?apikey=...&q=...` (Torznab XML, built-in `all` aggregate indexer).
+   - **Prowlarr** queries `/api/v1/search?query=...` with `X-Api-Key` (JSON).
+3. Search by game name → results show title, indexer, size, seeders/leechers and a TorBox **Cached** badge (batch `checkcached` by info hash).
+4. **Add to TorBox** sends the magnet through the existing flow, loads the torrent's file list, lets you select files, and **Send selected to JDownloader** hands the chosen `requestdl` permalinks to JD2.
+
+Verify both parsers offline with `./gradlew torznabSmokeTest` (and `./gradlew jdSmokeTest` for the JD client).
+
 ## JDownloader 2 setup (Windows / macOS / Linux)
 
 JD2 is controlled externally, not embedded. In JD2: **Settings → Advanced Settings → search `RemoteAPI` → enable `Deprecated API` → restart JD2** (default `http://127.0.0.1:3128`, loopback-only and unauthenticated). Set the URL in the app's *JDownloader* tab and click **Test**.
@@ -59,6 +72,7 @@ src/commonMain/kotlin/archive/
   Platform.kt          # expect declarations (HTTP client, API key storage, clipboard, browser)
   FitGirlScraper.kt    # Ktor + KSoup HTML parsing (listing, search, detail, magnets)
   TorBoxClient.kt      # TorBox v1 checkcached, createtorrent, file lists, requestdl permalinks
+  TorznabClient.kt     # Jackett Torznab XML + Prowlarr JSON search client
   JDownloaderClient.kt # JD2 local Deprecated API: addLinks, queryPackages, queryLinks
   ArchiveViewModel.kt  # UI state, coroutines, cache map, JD polling
   App.kt               # Compose Multiplatform UI (catalogue, detail, JD monitor)

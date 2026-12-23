@@ -68,6 +68,15 @@ tasks.register<JavaExec>("jdSmokeTest") {
     classpath = files(mainCompilation.output.allOutputs, mainCompilation.runtimeDependencyFiles ?: files())
 }
 
+tasks.register<JavaExec>("torznabSmokeTest") {
+    group = "verification"
+    description = "Checks Jackett XML and Prowlarr JSON parsing against a local mock server."
+    dependsOn("compileKotlinDesktop")
+    mainClass.set("archive.TorznabSmokeTestKt")
+    val mainCompilation = kotlin.targets["desktop"].compilations["main"]
+    classpath = files(mainCompilation.output.allOutputs, mainCompilation.runtimeDependencyFiles ?: files())
+}
+
 compose.desktop {
     application {
         mainClass = "archive.MainKt"

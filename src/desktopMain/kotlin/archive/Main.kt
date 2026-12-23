@@ -16,6 +16,15 @@ fun main() {
         scraper = FitGirlScraper(http),
         torbox = TorBoxClient(http) { loadApiKey() },
         jd = JDownloaderClient(http) { loadSetting("jdBaseUrl", JDownloaderClient.DEFAULT_BASE_URL) },
+        torznab = TorznabClient(
+            http = http,
+            backendProvider = {
+                runCatching { TorznabBackend.valueOf(loadSetting("torznabBackend", "JACKETT")) }
+                    .getOrDefault(TorznabBackend.JACKETT)
+            },
+            baseUrlProvider = { loadSetting("torznabBaseUrl", TorznabClient.JACKETT_DEFAULT) },
+            apiKeyProvider = { loadSetting("torznabApiKey") },
+        ),
     )
 
     // FitGirl covers are hosted on imageban / wp.com; send a normal UA and referer.

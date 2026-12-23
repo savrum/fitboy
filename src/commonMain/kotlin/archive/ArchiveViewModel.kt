@@ -18,13 +18,14 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
 /** Holds UI state and coordinates scraping + TorBox API calls. */
-enum class AppTab { CATALOGUE, JD_MONITOR }
+enum class AppTab { CATALOGUE, TORRENT_SEARCH, JD_MONITOR }
 
 /** Holds UI state and coordinates scraping + TorBox API calls + JDownloader. */
 class ArchiveViewModel(
     private val scraper: FitGirlScraper,
     private val torbox: TorBoxClient,
     private val jd: JDownloaderClient,
+    private val torznab: TorznabClient,
 ) {
     var apiKey by mutableStateOf(loadApiKey())
         private set
@@ -105,6 +106,33 @@ class ArchiveViewModel(
     var installBusy by mutableStateOf(false)
         private set
     var installResult by mutableStateOf<InstallResult?>(null)
+        private set
+
+    // Torznab (Jackett / Prowlarr) torrent search
+    var torznabBackend by mutableStateOf(
+        runCatching { TorznabBackend.valueOf(loadSetting("torznabBackend", "JACKETT")) }
+            .getOrDefault(TorznabBackend.JACKETT),
+    )
+    var torznabBaseUrl by mutableStateOf(loadSetting("torznabBaseUrl", TorznabClient.JACKETT_DEFAULT))
+    var torznabApiKey by mutableStateOf(loadSetting("torznabApiKey"))
+    var torrentQuery by mutableStateOf("")
+    var torrentResults by mutableStateOf<List<TorrentResult>>(emptyList())
+        private set
+    var torrentSearching by mutableStateOf(false)
+        private set
+    var torrentError by mutableStateOf<String?>(null)
+        private set
+    var torrentStatus by mutableStateOf<String?>(null)
+        private set
+    var searchCacheStates by mutableStateOf<Map<String, CacheState>>(emptyMap())
+        private set
+    var searchTorrentIds by mutableStateOf<Map<String, Long>>(emptyMap())
+        private set
+    var searchFiles by mutableStateOf<Map<String, List<TorBoxFile>>>(emptyMap())
+        private set
+    var searchSelectedFiles by mutableStateOf<Map<String, Set<Long>>>(emptyMap())
+        private set
+    var searchMessages by mutableStateOf<Map<String, String>>(emptyMap())
         private set
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -213,6 +241,131 @@ class ArchiveViewModel(
             }
             jdBusy = false
         }
+    }
+
+    fun clearTorrentError() {
+        torrentError = null
+    }
+
+    fun updateTorznabBackend(backend: TorznabBackend) {
+        torznabBackend = backend
+        saveSetting("torznabBackend", backend.name)
+        torznabBaseUrl = when (backend) {
+            TorznabBackend.JACKETT -> TorznabClient.JACKETT_DEFAULT
+            TorznabBackend.PROWLARR -> TorznabClient.PROWLARR_DEFAULT
+        }
+        saveSetting("torznabBaseUrl", torznabBaseUrl)
+        torrentStatus = null
+    }
+
+    fun updateTorznabBaseUrl(value: String) {
+        torznabBaseUrl = value
+        saveSetting("torznabBaseUrl", value.trim())
+    }
+
+    fun updateTorznabApiKey(value: String) {
+        torznabApiKey = value
+        saveSetting("torznabApiKey", value.trim())
+    }
+
+    fun testTorznabConnection() {
+        scope.launch {
+            torrentSearching = true
+            torrentError = null
+            val result = runCatching { torznab.search("ubuntu") }
+            torrentSearching = false
+            torrentStatus = if (result.isSuccess) {
+                "Connected to ${torznabBackend.name} at $torznabBaseUrl"
+            } else {
+                "Cannot query ${torznabBackend.name} at $torznabBaseUrl: ${friendlyError(result.exceptionOrNull()!!)}"
+            }
+        }
+    }
+
+    fun searchTorrents() {
+        val q = torrentQuery.trim()
+        if (q.isEmpty()) return
+        scope.launch {
+            torrentSearching = true
+            torrentError = null
+            torrentStatus = null
+            try {
+                val results = torznab.search(q)
+                torrentResults = results
+                if (results.isEmpty()) torrentStatus = "No results for '$q'"
+                if (apiKey.isNotBlank()) {
+                    val hashes = results.mapNotNull { it.infoHash }
+                    val cached = torbox.checkCached(hashes)
+                    searchCacheStates = hashes.associateWith { hash ->
+                        if (cached[hash] == true) CacheState.CACHED else CacheState.NOT_CACHED
+                    }
+                } else {
+                    searchCacheStates = emptyMap()
+                }
+            } catch (e: Exception) {
+                torrentError = friendlyError(e)
+            } finally {
+                torrentSearching = false
+            }
+        }
+    }
+
+    fun addTorrentResultToTorBox(result: TorrentResult) {
+        if (!result.magnetUrl.startsWith("magnet:", ignoreCase = true)) {
+            searchMessages = searchMessages + (result.key to "This result has no magnet link")
+            return
+        }
+        if (apiKey.isBlank()) {
+            searchMessages = searchMessages + (result.key to "Set your TorBox API key first")
+            return
+        }
+        searchMessages = searchMessages + (result.key to "Adding to TorBox...")
+        scope.launch {
+            try {
+                val added = torbox.addMagnet(result.magnetUrl, name = result.title, onlyIfCached = false)
+                if (!added.success) {
+                    searchMessages = searchMessages + (result.key to added.detail)
+                    return@launch
+                }
+                val id = added.torrentId
+                if (id != null) {
+                    searchTorrentIds = searchTorrentIds + (result.key to id)
+                    val files = torbox.getTorrentFiles(id)
+                    searchFiles = searchFiles + (result.key to files)
+                    searchSelectedFiles = searchSelectedFiles + (result.key to files.map { it.id }.toSet())
+                    result.infoHash?.let { hash ->
+                        searchCacheStates = searchCacheStates + (hash to CacheState.CACHED)
+                    }
+                }
+                searchMessages = searchMessages + (result.key to added.detail)
+            } catch (e: Exception) {
+                searchMessages = searchMessages + (result.key to friendlyError(e))
+            }
+        }
+    }
+
+    fun toggleSearchFile(resultKey: String, fileId: Long) {
+        val current = searchSelectedFiles[resultKey].orEmpty()
+        searchSelectedFiles = searchSelectedFiles + (
+            resultKey to if (fileId in current) current - fileId else current + fileId
+        )
+    }
+
+    fun selectAllSearchFiles(resultKey: String, select: Boolean) {
+        val files = searchFiles[resultKey].orEmpty()
+        searchSelectedFiles = searchSelectedFiles + (resultKey to if (select) files.map { it.id }.toSet() else emptySet())
+    }
+
+    fun sendSearchFilesToJd(result: TorrentResult) {
+        val torrentId = searchTorrentIds[result.key]
+        val chosen = searchFiles[result.key].orEmpty()
+            .filter { it.id in searchSelectedFiles[result.key].orEmpty() }
+        if (torrentId == null || chosen.isEmpty()) {
+            searchMessages = searchMessages + (result.key to "Add to TorBox and select files first")
+            return
+        }
+        val links = chosen.map { torbox.downloadLink(torrentId, it.id) }
+        sendFilesToJd(links, result.title)
     }
 
     private fun jdDiagnostic(e: Throwable): String {
@@ -448,18 +601,22 @@ class ArchiveViewModel(
                 return
             }
         }
+        val chosen = torrentFiles.filter { it.id in selectedFileIds }
+        sendFilesToJd(chosen.map { torbox.downloadLink(torrentId, it.id) }, details.title)
+    }
+
+    /** Shared JD handoff for both catalogue details and Torznab search results. */
+    private fun sendFilesToJd(links: List<String>, packageName: String) {
         val folder = ensureJdFolder()
         if (folder == null) {
             jdBusy = false
             return
         }
-        val chosen = torrentFiles.filter { it.id in selectedFileIds }
         jdBusy = true
         jdActionMessage = null
         scope.launch {
             try {
-                val links = chosen.map { torbox.downloadLink(torrentId, it.id) }
-                val sent = jd.addLinks(links, packageName = details.title, destinationFolder = folder)
+                val sent = jd.addLinks(links, packageName = packageName, destinationFolder = folder)
                 jdActionMessage = "Sent $sent selected file(s) to JDownloader" +
                     if (folder.isEmpty()) " (JD2 default folder)" else " ($folder)"
                 jdReachable = true
