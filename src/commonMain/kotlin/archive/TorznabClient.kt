@@ -61,7 +61,6 @@ class TorznabClient(
                 if (isJackett) {
                     parameter("apikey", key)
                     parameter("query", q)
-                    parameter("Tracker[]", "")
                 } else {
                     if (key.isNotEmpty()) header("X-Api-Key", key)
                     parameter("query", q)
@@ -80,9 +79,25 @@ class TorznabClient(
         }
 
         val results = if (isJackett) parseJackettJson(text) else parseProwlarrJson(text)
-        lastDiagnostic = "${backendProvider().name} → ${results.size} result(s) for '$q'" +
-            if (isJackett) "" else ""
+        val indexerNotes = if (isJackett && results.isEmpty()) jackettIndexerNotes(text) else ""
+        lastDiagnostic = "${backendProvider().name} → ${results.size} result(s) for '$q'$indexerNotes"
         results
+    }
+
+    /** Extracts Jackett's per-indexer status/error messages for troubleshooting empty searches. */
+    private fun jackettIndexerNotes(text: String): String {
+        val obj = json.parseToJsonElement(text) as? JsonObject ?: return ""
+        val arr = obj["Indexers"] as? JsonArray ?: return ""
+        val notes = arr.mapNotNull { item ->
+            val o = item as? JsonObject ?: return@mapNotNull null
+            val name = o["Name"]?.jsonPrimitive?.content ?: o["ID"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val status = o["Status"]?.jsonPrimitive?.content.orEmpty()
+            val error = o["Error"]?.jsonPrimitive?.content?.take(90).orEmpty()
+            if (status.equals("Error", ignoreCase = true) || error.isNotEmpty()) {
+                "$name: $error".take(120)
+            } else null
+        }
+        return if (notes.isEmpty()) "" else " | " + notes.take(3).joinToString("; ")
     }
 
     suspend fun fetchTorrentBytes(url: String): ByteArray = withContext(Dispatchers.Default) {

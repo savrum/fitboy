@@ -65,7 +65,9 @@ fun main() = runBlocking {
             "Jackett attrs mismatch: ${jackett[0]}"
         }
         check(jackett[0].indexer == "1337x") { "Jackett indexer mismatch" }
-        check("apikey=secret-key" in lastQuery && "query=game+a" in lastQuery) { "Jackett query mismatch: $lastQuery" }
+        check("apikey=secret-key" in lastQuery && "query=game+a" in lastQuery && "Tracker" !in lastQuery) {
+            "Jackett query mismatch (must not send empty Tracker[]): $lastQuery"
+        }
 
         // XML fallback
         val xml = """<?xml version="1.0"?><rss><channel><item><title>Game C</title>
