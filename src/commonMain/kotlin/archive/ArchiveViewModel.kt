@@ -162,6 +162,14 @@ class ArchiveViewModel(
     var searchMessages by mutableStateOf<Map<String, String>>(emptyMap())
         private set
 
+    // Name-matched torrents for a catalogue game without direct magnets (IGG / Dodi / PCGT)
+    var matchedTorrents by mutableStateOf<List<TorrentResult>>(emptyList())
+        private set
+    var matchingTorrents by mutableStateOf(false)
+        private set
+    var matchStatus by mutableStateOf<String?>(null)
+        private set
+
     // GitHub OTA updates
     var updateInfo by mutableStateOf<UpdateInfo?>(null)
         private set
@@ -619,6 +627,9 @@ class ArchiveViewModel(
         jdActionMessage = null
         installResult = null
         installerPath = ""
+        matchedTorrents = emptyList()
+        matchingTorrents = false
+        matchStatus = null
     }
 
     private suspend fun loadDetails(url: String): GameDetails {
@@ -635,6 +646,54 @@ class ArchiveViewModel(
         if (details.infoHash != null && apiKey.isNotBlank()) {
             checkHashes(listOf(details.infoHash!!))
             if (cacheStateFor(details) == CacheState.CACHED) loadFilesForSelected()
+        }
+        // Sites without plain magnets (IGGGames, Dodi, PCGamesTorrents): auto-match by title.
+        if (details.magnets.isEmpty() && torznabApiKey.isNotBlank()) {
+            matchTorrentsForCurrent()
+        }
+    }
+
+    fun matchTorrentsForCurrent(query: String? = null) {
+        val details = selected ?: return
+        val q = (query ?: TitleNormalizer.clean(details.title)).trim()
+        if (q.isEmpty()) {
+            matchStatus = "Could not derive a search term from the title"
+            return
+        }
+        matchingTorrents = true
+        matchStatus = "Searching Jackett/Prowlarr for '$q'..."
+        scope.launch {
+            try {
+                val results = torznab.search(q)
+                val words = q.split(' ').filter { it.length > 1 }.toSet()
+                val ranked = results.map { result ->
+                    val candidate = TitleNormalizer.clean(result.title)
+                    val score = words.count { it in candidate }.toDouble() / words.size.coerceAtLeast(1)
+                    result to score
+                }.filter { it.second >= 0.5 }
+                    .sortedByDescending { it.second }
+                    .take(10)
+                    .map { it.first }
+                matchedTorrents = ranked
+                matchStatus = if (ranked.isEmpty()) {
+                    "No matching torrents for '$q' (check enabled indexers in Jackett/Prowlarr)"
+                } else {
+                    "${ranked.size} name match(es) for '$q'"
+                }
+                if (apiKey.isNotBlank()) {
+                    val hashes = ranked.mapNotNull { it.infoHash }
+                    val cached = torbox.checkCached(hashes)
+                    searchCacheStates = searchCacheStates + hashes.associateWith { hash ->
+                        if (cached[hash] == true) CacheState.CACHED else CacheState.NOT_CACHED
+                    }
+                }
+                resolvePosters(ranked.take(8).map { it.key to it.title })
+            } catch (e: Exception) {
+                matchStatus = "Torrent match failed: ${friendlyError(e)}"
+                matchedTorrents = emptyList()
+            } finally {
+                matchingTorrents = false
+            }
         }
     }
 

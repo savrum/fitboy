@@ -17,6 +17,23 @@ private data class SteamSearchResponse(val items: List<SteamItem> = emptyList())
 @Serializable
 private data class SteamItem(val id: Long, val name: String)
 
+/** Shared title cleanup used for poster lookup and Jackett/Prowlarr name matching. */
+object TitleNormalizer {
+    fun clean(raw: String): String {
+        var s = raw.lowercase()
+        s = s.replace(Regex("""\([^)]*\)|\[[^\]]*\]"""), " ")
+        s = s.replace(
+            Regex(
+                """\b(free download|torrent|repack|dodi|fitgirl|igg|pcgamestorrents|crack|pc game|""" +
+                    """v\d[^\s]*|update|dlc|multilingual|english|rune|codex|tenoke|skidrow|elamigos|build)\b"""
+            ),
+            " ",
+        )
+        s = s.replace(Regex("[^a-z0-9]+"), " ").trim()
+        return s.replace(Regex("""\s+"""), " ")
+    }
+}
+
 /** Matches a game title to a vertical portrait image (Steam Store or previously scraped covers). */
 class PosterMatcher(private val http: HttpClient) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -62,17 +79,5 @@ class PosterMatcher(private val http: HttpClient) {
         }.getOrNull()
     }
 
-    private fun normalize(raw: String): String {
-        var s = raw.lowercase()
-        s = s.replace(Regex("""\([^)]*\)|\[[^\]]*\]"""), " ")
-        s = s.replace(
-            Regex(
-                """\b(free download|torrent|repack|dodi|fitgirl|igg|pcgamestorrents|crack|pc game|""" +
-                    """v\d[^\s]*|update|dlc|multilingual|english|rune|codex|tenoke|skidrow|elamigos|build)\b"""
-            ),
-            " ",
-        )
-        s = s.replace(Regex("[^a-z0-9]+"), " ").trim()
-        return s.replace(Regex("""\s+"""), " ")
-    }
+    private fun normalize(raw: String): String = TitleNormalizer.clean(raw)
 }

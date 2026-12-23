@@ -486,6 +486,48 @@ private fun TorrentSearchScreen(vm: ArchiveViewModel) {
 }
 
 @Composable
+private fun TorrentMatchPanel(vm: ArchiveViewModel, details: GameDetails) {
+    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Torrent matches (name match)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(
+                    onClick = { vm.matchTorrentsForCurrent() },
+                    enabled = !vm.matchingTorrents && vm.torznabApiKey.isNotBlank(),
+                ) { Text(if (vm.matchingTorrents) "Searching..." else "Find torrents") }
+            }
+            if (details.magnets.isEmpty()) {
+                Text(
+                    "This source has no direct magnet. Matching its title against your configured Jackett/Prowlarr indexers.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                )
+            }
+            if (vm.torznabApiKey.isBlank()) {
+                Text(
+                    "Set your Jackett/Prowlarr API key in the Torrent Search tab to enable automatic matching.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PendingAmber,
+                )
+                TextButton(onClick = { vm.selectProvider(Provider.TORRENT_SEARCH) }) { Text("Open Torrent Search →") }
+            }
+            if (vm.matchingTorrents) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Accent)
+            vm.matchStatus?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
+            }
+            vm.matchedTorrents.forEach { result ->
+                TorrentResultCard(vm, result)
+            }
+        }
+    }
+}
+
+@Composable
 private fun TorrentResultCard(vm: ArchiveViewModel, result: TorrentResult) {
     val cache = result.infoHash?.let { vm.searchCacheStates[it.lowercase()] } ?: CacheState.UNKNOWN
     val files = vm.searchFiles[result.key].orEmpty()
@@ -1081,6 +1123,10 @@ private fun DetailScreen(vm: ArchiveViewModel, details: GameDetails) {
 
             item {
                 TorBoxPanel(vm, details)
+            }
+
+            item {
+                TorrentMatchPanel(vm, details)
             }
 
             item {

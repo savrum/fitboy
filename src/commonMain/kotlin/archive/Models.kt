@@ -102,7 +102,7 @@ data class JdPackage(
     val saveTo: String? = null,
 )
 
-const val APP_VERSION = "1.0.5"
+const val APP_VERSION = "1.0.6"
 
 @Serializable
 data class GitHubRelease(
