@@ -7,6 +7,7 @@ import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
+import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -46,6 +47,10 @@ class TorznabClient(
             TorznabBackend.PROWLARR -> parseProwlarrJson(text)
             TorznabBackend.JACKETT -> parseTorznabXml(text)
         }
+    }
+
+    suspend fun fetchTorrentBytes(url: String): ByteArray = withContext(Dispatchers.Default) {
+        http.get(url).bodyAsBytes()
     }
 
     suspend fun testConnection(): Boolean = withContext(Dispatchers.Default) {
@@ -102,31 +107,54 @@ class TorznabClient(
         }.filter { it.magnetUrl.startsWith("magnet:", ignoreCase = true) }
     }
 
+    /** Returns names of enabled/configured Jackett indexers (diagnostics). */
+    suspend fun configuredIndexers(): List<String> = withContext(Dispatchers.Default) {
+        if (backendProvider() != TorznabBackend.JACKETT) return@withContext emptyList()
+        runCatching {
+            val text = http.get("${base()}/api/v2.0/Indexers") {
+                parameter("apikey", apiKeyProvider().trim())
+            }.bodyAsText()
+            val element = json.parseToJsonElement(text)
+            val array = element as? JsonArray ?: return@runCatching emptyList()
+            array.mapNotNull { item ->
+                val obj = item as? JsonObject ?: return@mapNotNull null
+                val configured = obj["configured"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: true
+                if (configured) (obj["title"]?.jsonPrimitive?.content ?: obj["id"]?.jsonPrimitive?.content) else null
+            }
+        }.getOrDefault(emptyList())
+    }
+
     private fun parseTorznabXml(xml: String): List<TorrentResult> {
         if (xml.isBlank()) return emptyList()
         val doc = Ksoup.parse(xml, Parser.xmlParser(), "")
         return doc.select("item").mapNotNull { item ->
             val title = item.selectFirst("title")?.text()?.trim().orEmpty()
-            val magnet = item.selectFirst("link")?.text()?.trim().orEmpty()
-            if (title.isEmpty() || !magnet.startsWith("magnet:", ignoreCase = true)) return@mapNotNull null
-            var size = 0L
-            var seeders: Int? = null
-            var leechers: Int? = null
-            item.select("[name][value]").forEach { attr ->
-                when (attr.attr("name").lowercase()) {
-                    "size" -> size = attr.attr("value").toLongOrNull() ?: 0
-                    "seeders" -> seeders = attr.attr("value").toIntOrNull()
-                    "leechers" -> leechers = attr.attr("value").toIntOrNull()
-                }
+            if (title.isEmpty()) return@mapNotNull null
+            val attrs = item.select("[name][value]").associate {
+                it.attr("name").lowercase() to it.attr("value").trim()
             }
+            val link = item.selectFirst("link")?.text()?.trim().orEmpty()
+            val magnetAttr = attrs["magneturl"]?.takeIf { it.startsWith("magnet:", ignoreCase = true) }
+            val hash = attrs["infohash"]?.lowercase()
+                ?: MAGNET_HASH.find(magnetAttr ?: link)?.groupValues?.get(1)?.lowercase()
+            val magnet = magnetAttr
+                ?: link.takeIf { it.startsWith("magnet:", ignoreCase = true) }
+                ?: hash?.let { "magnet:?xt=urn:btih:$it" }
+                ?: ""
+            val size = attrs["size"]?.toLongOrNull()
+                ?: item.selectFirst("size")?.text()?.trim()?.toLongOrNull() ?: 0L
+            val seeders = attrs["seeders"]?.toIntOrNull()
+            val leechers = attrs["leechers"]?.toIntOrNull()
+                ?: attrs["peers"]?.toIntOrNull()?.let { peers -> maxOf(0, peers - (seeders ?: 0)) }
             TorrentResult(
                 title = title,
                 magnetUrl = magnet,
-                infoHash = MAGNET_HASH.find(magnet)?.groupValues?.get(1)?.lowercase(),
+                infoHash = hash,
                 sizeBytes = size,
                 seeders = seeders,
                 leechers = leechers,
                 indexer = item.selectFirst("jackettindexer")?.text()?.trim(),
+                downloadUrl = link.takeIf { it.isNotEmpty() && !it.startsWith("magnet:", ignoreCase = true) },
             )
         }
     }

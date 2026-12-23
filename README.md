@@ -60,6 +60,16 @@ TorBox has **no public torrent search API** (`/v1/api/downloads/search` only sea
 4. **Add to TorBox** sends the magnet through the existing flow, loads the torrent's file list, lets you select files, and **Send selected to JDownloader** hands the chosen `requestdl` permalinks to JD2.
 
 Verify both parsers offline with `./gradlew torznabSmokeTest` (and `./gradlew jdSmokeTest` for the JD client).
+- **Jackett result parsing:** reads `<torznab:attr name="magneturl">` / `infohash` / `size` / `seeders` / `peers`, not just `<link>` (which is often Jackett's `/dl/...` proxy URL). If an indexer supplies only a `.torrent` link, the app downloads those bytes and uploads the torrent file to TorBox via multipart `file`.
+- **Diagnostics:** *Test* reports the enabled indexer names (Jackett `/api/v2.0/Indexers`) so you can confirm at least one public indexer is configured and green.
+
+## OTA updates
+
+On startup (and via *Check updates* in the header), the app queries `https://api.github.com/repos/savrum/fitboy/releases/latest`, compares `tag_name` to `APP_VERSION`, and offers a one-click **Download & install** for the matching OS asset:
+- **Windows portable:** downloads `FitGirlArchive-windows-portable.zip`, extracts it to `.update-new`, then runs a small `apply-update.cmd` that waits for the current app to exit, copies the new files over the app folder, and relaunches `FitGirlArchive.exe`.
+- **macOS:** downloads `FitGirlArchive-macos.dmg` and opens it (drag to Applications, then restart).
+- Updates are stored in `%USERPROFILE%\.fitgirl-archive\updates` (or `~/.fitgirl-archive/updates`).
+
 
 ## JDownloader 2 setup (Windows / macOS / Linux)
 

@@ -13,7 +13,12 @@ import java.awt.Desktop
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 import java.io.File
+import java.io.FileOutputStream
 import java.net.URI
+import java.util.zip.ZipInputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.system.exitProcess
 import java.util.Properties
 import javax.swing.JFileChooser
 import javax.swing.SwingUtilities
@@ -140,6 +145,100 @@ private fun buildSilentInstallCommand(installerPath: String, installDir: String,
 
 actual fun silentInstallCommandPreview(installerPath: String, installDir: String, kind: InstallerKind): String =
     buildSilentInstallCommand(installerPath.ifBlank { "setup.exe" }, installDir.ifBlank { "C:\\Games" }, kind)
+
+private fun isWindows(): Boolean = System.getProperty("os.name").lowercase().contains("win")
+private fun isMac(): Boolean = System.getProperty("os.name").lowercase().contains("mac")
+
+actual fun updateAssetName(): String = when {
+    isWindows() -> "FitGirlArchive-windows-portable.zip"
+    isMac() -> "FitGirlArchive-macos.dmg"
+    else -> "FitGirlArchive-linux.deb"
+}
+
+/** Locates the portable Windows app root (the folder containing FitGirlArchive.exe). */
+private fun portableAppRoot(): File? {
+    val codeSource = runCatching {
+        File(archive.ArchiveViewModel::class.java.protectionDomain.codeSource.location.toURI())
+    }.getOrNull() ?: return null
+    var dir: File? = codeSource.parentFile
+    repeat(5) {
+        val current = dir ?: return null
+        if (File(current, "FitGirlArchive.exe").isFile) return current
+        dir = current.parentFile
+    }
+    return null
+}
+
+private fun installWindowsPortable(zip: File): String {
+    val root = portableAppRoot()
+        ?: return "Downloaded ${zip.name} to ${zip.absolutePath}. Extract it over your app folder and restart (self-update requires the portable build)."
+    val staging = File(root, ".update-new").apply {
+        deleteRecursively()
+        mkdirs()
+    }
+    ZipInputStream(zip.inputStream()).use { zis ->
+        var entry = zis.nextEntry
+        while (entry != null) {
+            val out = File(staging, entry.name)
+            if (entry.isDirectory) out.mkdirs()
+            else {
+                out.parentFile.mkdirs()
+                FileOutputStream(out).use { zis.copyTo(it) }
+            }
+            zis.closeEntry()
+            entry = zis.nextEntry
+        }
+    }
+    if (!File(staging, "FitGirlArchive.exe").isFile) {
+        return "Update archive did not contain FitGirlArchive.exe"
+    }
+    val pid = ProcessHandle.current().pid()
+    val script = File(configDir, "apply-update.cmd")
+    script.writeText(buildString {
+        appendLine("@echo off")
+        appendLine("setlocal")
+        appendLine(":wait")
+        appendLine("tasklist /FI \"PID eq $pid\" | find \"$pid\" >nul")
+        appendLine("if not errorlevel 1 (timeout /t 1 /nobreak >nul & goto wait)")
+        appendLine("timeout /t 1 /nobreak >nul")
+        appendLine("xcopy /E /Y /I /Q \"${staging.absolutePath}\\*\" \"${root.absolutePath}\"")
+        appendLine("rmdir /S /Q \"${staging.absolutePath}\"")
+        appendLine("start \"\" \"${File(root, "FitGirlArchive.exe").absolutePath}\"")
+        appendLine("del /Q \"%~f0\"")
+    })
+    ProcessBuilder("cmd.exe", "/c", "start", "", "\"${script.absolutePath}\"").start()
+    exitProcess(0)
+}
+
+actual suspend fun downloadAndInstallUpdate(
+    assetUrl: String,
+    assetName: String,
+    onProgress: (Int) -> Unit,
+): String = withContext(Dispatchers.IO) {
+    val dir = File(configDir, "updates").apply { mkdirs() }
+    val target = File(dir, assetName)
+    URI(assetUrl).toURL().openStream().use { input ->
+        FileOutputStream(target).use { out ->
+            val buffer = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                out.write(buffer, 0, count)
+                total += count
+                onProgress((total / (1024 * 1024)).toInt())
+            }
+        }
+    }
+    when {
+        isWindows() && assetName.endsWith(".zip") -> installWindowsPortable(target)
+        isMac() && assetName.endsWith(".dmg") -> {
+            ProcessBuilder("open", target.absolutePath).start()
+            "Downloaded $assetName and opened the disk image — drag FitGirlArchive to Applications and restart."
+        }
+        else -> "Downloaded update to ${target.absolutePath}"
+    }
+}
 
 actual fun runSilentInstall(installerPath: String, installDir: String, kind: InstallerKind): InstallResult {
     if (!isSilentInstallSupported()) {

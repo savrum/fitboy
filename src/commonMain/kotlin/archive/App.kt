@@ -104,6 +104,40 @@ fun App(vm: ArchiveViewModel) {
                         style = MaterialTheme.typography.labelSmall,
                         color = if (vm.apiKey.isNotBlank()) CachedGreen else PendingAmber,
                     )
+                    TextButton(onClick = { vm.checkForUpdates() }, enabled = !vm.updateChecking) {
+                        Text(if (vm.updateChecking) "Checking..." else "v$APP_VERSION · Check updates")
+                    }
+                }
+                if (vm.updateInfo != null || vm.updateMessage != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().background(Accent.copy(alpha = 0.12f))
+                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        val info = vm.updateInfo
+                        if (info != null) {
+                            Text(
+                                "Update available: v${info.version} (${formatBytes(info.sizeBytes)})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Accent,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Button(onClick = { vm.installUpdate() }, enabled = vm.updateProgressMb == null) {
+                                Text(if (vm.updateProgressMb == null) "Download & install" else "Downloaded ${vm.updateProgressMb} MB...")
+                            }
+                            TextButton(onClick = { openInBrowser(info.releaseUrl) }) { Text("Release notes") }
+                            TextButton(onClick = { vm.dismissUpdate() }) { Text("Dismiss") }
+                        } else {
+                            Text(
+                                vm.updateMessage ?: "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { vm.dismissUpdate() }) { Text("Dismiss") }
+                        }
+                    }
                 }
                 Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     Box(modifier = Modifier.weight(1f)) {
@@ -495,7 +529,9 @@ private fun TorrentResultCard(vm: ArchiveViewModel, result: TorrentResult) {
                     onClick = { vm.addTorrentResultToTorBox(result) },
                     enabled = vm.apiKey.isNotBlank() && result.key !in vm.searchTorrentIds,
                 ) { Text(if (result.key in vm.searchTorrentIds) "Added to TorBox" else "Add to TorBox") }
-                OutlinedButton(onClick = { copyToClipboard(result.magnetUrl) }) { Text("Copy magnet") }
+                if (result.magnetUrl.isNotBlank()) {
+                    OutlinedButton(onClick = { copyToClipboard(result.magnetUrl) }) { Text("Copy magnet") }
+                }
                 if (!result.downloadUrl.isNullOrBlank()) {
                     TextButton(onClick = { copyToClipboard(result.downloadUrl) }) { Text("Copy .torrent URL") }
                 }

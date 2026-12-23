@@ -102,6 +102,30 @@ data class JdPackage(
     val saveTo: String? = null,
 )
 
+const val APP_VERSION = "1.0.4"
+
+@Serializable
+data class GitHubRelease(
+    val tag_name: String = "",
+    val html_url: String = "",
+    val assets: List<GitHubAsset> = emptyList(),
+)
+
+@Serializable
+data class GitHubAsset(
+    val name: String = "",
+    val browser_download_url: String = "",
+    val size: Long = 0,
+)
+
+data class UpdateInfo(
+    val version: String,
+    val releaseUrl: String,
+    val assetName: String,
+    val assetUrl: String,
+    val sizeBytes: Long,
+)
+
 enum class Provider(val label: String, val baseUrl: String) {
     FITGIRL("FitGirl", FitGirlScraper.BASE_URL),
     IGGGAMES("IGGGames", "https://igg-games.com"),

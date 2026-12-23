@@ -25,9 +25,12 @@ fun main() = runBlocking {
         "/api/v2.0/Indexers/all/Search",
         """<?xml version="1.0" encoding="utf-8"?><rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>
         <item><title>Game A</title>
-        <link>magnet:?xt=urn:btih:1111111111111111111111111111111111111111&amp;dn=GameA</link>
-        <torznab:attr name="size" value="123456789" /><torznab:attr name="seeders" value="12" />
-        <torznab:attr name="leechers" value="3" /><jackettindexer>1337x</jackettindexer></item>
+        <link>http://127.0.0.1:9117/dl/1337x/?jackett_apikey=secret-key&amp;path=abc</link>
+        <size>123456789</size>
+        <torznab:attr name="infohash" value="1111111111111111111111111111111111111111" />
+        <torznab:attr name="magneturl" value="magnet:?xt=urn:btih:1111111111111111111111111111111111111111&amp;dn=GameA" />
+        <torznab:attr name="seeders" value="12" /><torznab:attr name="peers" value="15" />
+        <jackettindexer>1337x</jackettindexer></item>
         </channel></rss>""",
     ) { ex ->
         lastQuery = ex.requestURI.query.orEmpty()
@@ -58,6 +61,7 @@ fun main() = runBlocking {
         check(jackett[0].sizeBytes == 123_456_789L && jackett[0].seeders == 12 && jackett[0].leechers == 3) {
             "Jackett attrs mismatch: ${jackett[0]}"
         }
+        check(jackett[0].downloadUrl?.contains("/dl/1337x/") == true) { "Jackett .torrent proxy URL lost" }
         check(jackett[0].indexer == "1337x") { "Jackett indexer mismatch" }
         check("apikey=secret-key" in lastQuery && "q=game+a" in lastQuery) { "Jackett query mismatch: $lastQuery" }
 

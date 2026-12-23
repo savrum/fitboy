@@ -38,3 +38,13 @@ expect fun silentInstallCommandPreview(installerPath: String, installDir: String
 
 /** Runs a repack installer unattended on the current OS (Windows only). */
 expect fun runSilentInstall(installerPath: String, installDir: String, kind: InstallerKind): InstallResult
+
+/** Expected asset name for this OS in GitHub releases. */
+expect fun updateAssetName(): String
+
+/** Downloads a release asset and applies the update (self-restarting on Windows portable). */
+expect suspend fun downloadAndInstallUpdate(
+    assetUrl: String,
+    assetName: String,
+    onProgress: (Int) -> Unit,
+): String

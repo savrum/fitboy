@@ -35,6 +35,7 @@ fun main() {
             apiKeyProvider = { loadSetting("torznabApiKey") },
         ),
         posterMatcher = PosterMatcher(http),
+        updateClient = UpdateClient(http),
     )
 
     // FitGirl covers are hosted on imageban / wp.com; send a normal UA and referer.

@@ -29,6 +29,7 @@ class ArchiveViewModel(
     private val jd: JDownloaderClient,
     private val torznab: TorznabClient,
     private val posterMatcher: PosterMatcher,
+    private val updateClient: UpdateClient,
 ) {
     companion object {
         const val INITIAL_PAGES = 5
@@ -159,6 +160,16 @@ class ArchiveViewModel(
     var searchMessages by mutableStateOf<Map<String, String>>(emptyMap())
         private set
 
+    // GitHub OTA updates
+    var updateInfo by mutableStateOf<UpdateInfo?>(null)
+        private set
+    var updateChecking by mutableStateOf(false)
+        private set
+    var updateProgressMb by mutableStateOf<Int?>(null)
+        private set
+    var updateMessage by mutableStateOf<String?>(null)
+        private set
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var loadJob: Job? = null
     private var detailJob: Job? = null
@@ -169,6 +180,42 @@ class ArchiveViewModel(
     init {
         loadInitialPages(INITIAL_PAGES)
         startJdPolling()
+        checkForUpdates()
+    }
+
+    fun checkForUpdates() {
+        scope.launch {
+            updateChecking = true
+            updateMessage = null
+            try {
+                val found = updateClient.latestUpdate()
+                updateInfo = found
+                updateMessage = if (found == null) "Up to date (v$APP_VERSION)" else null
+            } catch (e: Exception) {
+                updateMessage = "Update check failed: ${friendlyError(e)}"
+            } finally {
+                updateChecking = false
+            }
+        }
+    }
+
+    fun installUpdate() {
+        val info = updateInfo ?: return
+        scope.launch {
+            updateProgressMb = 0
+            updateMessage = "Downloading ${info.assetName}..."
+            updateMessage = runCatching {
+                downloadAndInstallUpdate(info.assetUrl, info.assetName) { mb ->
+                    updateProgressMb = mb
+                }
+            }.getOrElse { "Update failed: ${friendlyError(it)}" }
+            updateProgressMb = null
+        }
+    }
+
+    fun dismissUpdate() {
+        updateInfo = null
+        updateMessage = null
     }
 
     fun updateJdBaseUrl(value: String) {
@@ -295,8 +342,10 @@ class ArchiveViewModel(
             torrentError = null
             val result = runCatching { torznab.testConnection() }
             torrentSearching = false
+            val configured = runCatching { torznab.configuredIndexers() }.getOrDefault(emptyList())
             torrentStatus = if (result.getOrDefault(false)) {
-                "Connected to ${torznabBackend.name} at $torznabBaseUrl"
+                val indexers = if (configured.isNotEmpty()) " — enabled: ${configured.joinToString(", ")}" else " — no public indexers enabled yet!"
+                "Connected to ${torznabBackend.name} at $torznabBaseUrl$indexers"
             } else {
                 "Cannot query ${torznabBackend.name} at $torznabBaseUrl: ${friendlyError(result.exceptionOrNull() ?: IllegalStateException("no response"))}"
             }
@@ -333,8 +382,10 @@ class ArchiveViewModel(
     }
 
     fun addTorrentResultToTorBox(result: TorrentResult) {
-        if (!result.magnetUrl.startsWith("magnet:", ignoreCase = true)) {
-            searchMessages = searchMessages + (result.key to "This result has no magnet link")
+        val hasMagnet = result.magnetUrl.startsWith("magnet:", ignoreCase = true)
+        val torrentUrl = result.downloadUrl
+        if (!hasMagnet && torrentUrl.isNullOrBlank()) {
+            searchMessages = searchMessages + (result.key to "This result has no magnet or .torrent link")
             return
         }
         if (apiKey.isBlank()) {
@@ -344,7 +395,13 @@ class ArchiveViewModel(
         searchMessages = searchMessages + (result.key to "Adding to TorBox...")
         scope.launch {
             try {
-                val added = torbox.addMagnet(result.magnetUrl, name = result.title, onlyIfCached = false)
+                val added = if (hasMagnet) {
+                    torbox.addMagnet(result.magnetUrl, name = result.title, onlyIfCached = false)
+                } else {
+                    // Download the .torrent bytes from the indexer proxy and upload to TorBox.
+                    val bytes = torznab.fetchTorrentBytes(torrentUrl!!)
+                    torbox.addTorrentBytes(bytes, result.title)
+                }
                 if (!added.success) {
                     searchMessages = searchMessages + (result.key to added.detail)
                     return@launch

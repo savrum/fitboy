@@ -111,6 +111,34 @@ class TorBoxClient(
         )
     }
 
+    /** Adds a .torrent file (used when a torrent indexer only supplies a .torrent URL). */
+    suspend fun addTorrentBytes(bytes: ByteArray, name: String? = null): TorBoxAddResult = withContext(Dispatchers.Default) {
+        val key = apiKeyProvider().trim()
+        if (key.isEmpty()) return@withContext TorBoxAddResult(false, "Set your TorBox API key first")
+        val filename = (name?.replace(Regex("[^A-Za-z0-9._ -]"), "_") ?: "upload").take(80) + ".torrent"
+        val text = http.post("$BASE/createtorrent") {
+            bearerAuth(key)
+            setBody(MultiPartFormDataContent(formData {
+                append(
+                    "file",
+                    bytes,
+                    io.ktor.http.headers { append(io.ktor.http.HttpHeaders.ContentDisposition, "filename=\"$filename\"") },
+                )
+                if (!name.isNullOrBlank()) append("name", name)
+            }))
+        }.bodyAsText()
+        val env = parseEnvelope<TorBoxAddData>(text)
+        if (!env.success) {
+            return@withContext TorBoxAddResult(false, env.detail ?: env.error ?: "TorBox rejected the torrent", errorCode = env.error)
+        }
+        TorBoxAddResult(
+            success = true,
+            detail = "Added .torrent to TorBox",
+            torrentId = env.data?.torrent_id,
+            hash = env.data?.hash,
+        )
+    }
+
     /** File list for a cached torrent, from checkcached with list_files=true. */
     suspend fun getCachedFiles(hash: String): List<TorBoxFile> = withContext(Dispatchers.Default) {
         val key = apiKeyProvider().trim()
