@@ -33,4 +33,21 @@ fun main() = runBlocking {
         .onSuccess { println("checkCached (bad key) returned: $it") }
         .onFailure { println("checkCached (bad key) error: ${it.message}") }
     println("addMagnet (bad key): ${liveClient.addMagnet(details.primaryMagnet!!.url)}")
+
+    // Other catalogue providers
+    val providers = listOf(
+        Provider.IGGGAMES to SiteStyle.UK_ARTICLE,
+        Provider.PCGAMESTORRENTS to SiteStyle.UK_ARTICLE,
+        Provider.DODIREPACKS to SiteStyle.WORDPRESS_GRID,
+    )
+    providers.forEach { (provider, style) ->
+        runCatching {
+            val s = FitGirlScraper(http, provider.baseUrl, style)
+            val page = s.fetchPage(1)
+            println("${provider.label}: ${page.games.size} games, pages=${page.totalPages}, first=${page.games.firstOrNull()?.title} | ${page.games.firstOrNull()?.imageUrl}")
+        }.onFailure { println("${provider.label} error: ${it.message}") }
+    }
+
+    val poster = PosterMatcher(http).findPoster("Cohen 1939")
+    println("Poster match for 'Cohen 1939': $poster")
 }

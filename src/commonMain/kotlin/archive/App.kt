@@ -11,9 +11,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -42,6 +42,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -49,6 +50,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -77,32 +81,45 @@ fun App(vm: ArchiveViewModel) {
     ) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(modifier = Modifier.fillMaxSize()) {
+                // Horizontal provider tabs in the header
                 Row(
                     modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    TextButton(onClick = { vm.activeTab = AppTab.CATALOGUE }) {
-                        Text((if (vm.activeTab == AppTab.CATALOGUE) "▸ " else "") + "Catalogue")
-                    }
-                    TextButton(onClick = { vm.activeTab = AppTab.TORRENT_SEARCH }) {
-                        Text((if (vm.activeTab == AppTab.TORRENT_SEARCH) "▸ " else "") + "Torrent Search")
-                    }
-                    TextButton(onClick = { vm.activeTab = AppTab.JD_MONITOR }) {
-                        Text((if (vm.activeTab == AppTab.JD_MONITOR) "▸ " else "") + "JDownloader" +
-                            if (vm.jdReachable) "  ●" else "  ○")
+                    Provider.entries.forEach { provider ->
+                        val selected = vm.activeProvider == provider && vm.activeTabId == null
+                        TextButton(onClick = { vm.selectProvider(provider) }) {
+                            Text(
+                                (if (selected) "▸ " else "") + provider.label,
+                                color = if (selected) Accent else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            )
+                        }
                     }
                     Spacer(Modifier.weight(1f))
+                    Text(
+                        if (vm.apiKey.isNotBlank()) "TorBox ●" else "TorBox ○",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (vm.apiKey.isNotBlank()) CachedGreen else PendingAmber,
+                    )
                 }
-                when (vm.activeTab) {
-                    AppTab.CATALOGUE -> HomeScreen(vm)
-                    AppTab.TORRENT_SEARCH -> TorrentSearchScreen(vm)
-                    AppTab.JD_MONITOR -> JdMonitorScreen(vm)
+                Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        val tab = vm.activeWorkspaceTab
+                        when {
+                            tab?.kind == WorkspaceTabKind.JD_MONITOR -> JdMonitorScreen(vm)
+                            tab?.kind == WorkspaceTabKind.GAME -> GameTabContent(vm)
+                            vm.activeProvider == Provider.TORRENT_SEARCH -> TorrentSearchScreen(vm)
+                            else -> HomeScreen(vm)
+                        }
+                    }
+                    VerticalTabStrip(vm)
                 }
             }
 
-            if (vm.selected != null || vm.detailLoading || vm.detailError != null) {
+            if (vm.activeTabId == null && (vm.selected != null || vm.detailLoading || vm.detailError != null)) {
                 Dialog(
                     onDismissRequest = { vm.goBack() },
                     properties = DialogProperties(
@@ -140,6 +157,71 @@ fun App(vm: ArchiveViewModel) {
 }
 
 @Composable
+private fun VerticalTabStrip(vm: ArchiveViewModel) {
+    Column(
+        modifier = Modifier.width(190.dp).fillMaxHeight()
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("Tabs", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+        vm.workspaceTabs.forEach { tab ->
+            val active = tab.id == vm.activeTabId
+            Surface(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                    .clickable { vm.activateTab(tab.id) },
+                shape = RoundedCornerShape(8.dp),
+                color = if (active) Accent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surface,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        tab.title,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (active) Accent else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (tab.kind == WorkspaceTabKind.GAME) {
+                        TextButton(
+                            onClick = { vm.closeTab(tab.id) },
+                            modifier = Modifier.width(28.dp),
+                            contentPadding = PaddingValues(0.dp),
+                        ) { Text("✕", style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
+            }
+        }
+        Text(
+            "Middle-click a poster\nto open in a new tab",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+            modifier = Modifier.padding(top = 10.dp),
+        )
+    }
+}
+
+@Composable
+private fun GameTabContent(vm: ArchiveViewModel) {
+    when {
+        vm.detailLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Accent)
+        }
+        vm.detailError != null -> Column(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            TextButton(onClick = { vm.goBack() }) { Text("← Back to catalogue") }
+            ErrorBanner(vm.detailError!!, onDismiss = { vm.goBack() })
+        }
+        vm.selected != null -> DetailScreen(vm, vm.selected!!)
+    }
+}
+
+@Composable
 private fun HomeScreen(vm: ArchiveViewModel) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -148,7 +230,7 @@ private fun HomeScreen(vm: ArchiveViewModel) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                "FitGirl Archive",
+                "${vm.activeProvider.label} Archive",
                 color = Accent,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
@@ -226,8 +308,10 @@ private fun HomeScreen(vm: ArchiveViewModel) {
                 gridItems(vm.games, key = { it.url }) { game ->
                     GameCard(
                         game = game,
+                        posterUrl = vm.posterFor(game),
                         cacheState = vm.cacheStateFor(game),
                         onClick = { vm.openGame(game) },
+                        onMiddleClick = { vm.openGameInNewTab(game) },
                     )
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -364,19 +448,35 @@ private fun TorrentResultCard(vm: ArchiveViewModel, result: TorrentResult) {
     val files = vm.searchFiles[result.key].orEmpty()
     val selected = vm.searchSelectedFiles[result.key].orEmpty()
     val message = vm.searchMessages[result.key]
+    val poster = vm.posterForResult(result)
 
     Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    result.title,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                CacheBadge(cache, compact = true)
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(
+                modifier = Modifier.width(60.dp).height(80.dp).clip(RoundedCornerShape(6.dp))
+                    .background(MaterialTheme.colorScheme.surface),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (!poster.isNullOrBlank()) {
+                    AsyncImage(
+                        model = poster,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        result.title,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    CacheBadge(cache, compact = true)
+                }
             val meta = buildList {
                 result.indexer?.let { add(it) }
                 if (result.sizeBytes > 0) add(formatBytes(result.sizeBytes))
@@ -452,8 +552,9 @@ private fun TorrentResultCard(vm: ArchiveViewModel, result: TorrentResult) {
                         onClick = { vm.sendSearchFilesToJd(result) },
                         enabled = selected.isNotEmpty() && !vm.jdBusy,
                     ) { Text("Send selected to JDownloader") }
-                    TextButton(onClick = { vm.activeTab = AppTab.JD_MONITOR }) { Text("Open JD monitor →") }
+                    TextButton(onClick = { vm.showJdMonitor() }) { Text("Open JD monitor →") }
                 }
+            }
             }
         }
     }
@@ -720,7 +821,7 @@ private fun FileSelectionPanel(vm: ArchiveViewModel) {
                         color = if (it.startsWith("Sent")) CachedGreen else ErrorRed,
                     )
                 }
-                TextButton(onClick = { vm.activeTab = AppTab.JD_MONITOR }) { Text("Open JD monitor →") }
+                TextButton(onClick = { vm.showJdMonitor() }) { Text("Open JD monitor →") }
             }
         }
     }
@@ -793,10 +894,21 @@ private fun SilentInstallPanel(vm: ArchiveViewModel) {
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun GameCard(game: GameSummary, cacheState: CacheState, onClick: () -> Unit) {
+private fun GameCard(
+    game: GameSummary,
+    posterUrl: String?,
+    cacheState: CacheState,
+    onClick: () -> Unit,
+    onMiddleClick: () -> Unit,
+) {
     Surface(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .onPointerEvent(PointerEventType.Press) { event ->
+                if (event.button == PointerButton.Tertiary) onMiddleClick()
+            },
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
@@ -806,9 +918,9 @@ private fun GameCard(game: GameSummary, cacheState: CacheState, onClick: () -> U
                     .background(MaterialTheme.colorScheme.surface),
                 contentAlignment = Alignment.Center,
             ) {
-                if (game.imageUrl.isNotBlank()) {
+                if (!posterUrl.isNullOrBlank()) {
                     AsyncImage(
-                        model = game.imageUrl,
+                        model = posterUrl,
                         contentDescription = game.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
@@ -858,7 +970,10 @@ private fun DetailScreen(vm: ArchiveViewModel, details: GameDetails) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            TextButton(onClick = { vm.goBack() }) { Text("✕ Close") }
+            TextButton(onClick = {
+                val tab = vm.activeWorkspaceTab
+                if (tab?.kind == WorkspaceTabKind.GAME) vm.closeTab(tab.id) else vm.goBack()
+            }) { Text("✕ Close") }
             Text(
                 details.title,
                 style = MaterialTheme.typography.titleMedium,
@@ -866,6 +981,11 @@ private fun DetailScreen(vm: ArchiveViewModel, details: GameDetails) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            TextButton(onClick = {
+                vm.openGameInNewTab(
+                    GameSummary(details.title, details.url, details.imageUrl.orEmpty()),
+                )
+            }) { Text("Open in new tab ↗") }
         }
         HorizontalDivider()
 
@@ -909,7 +1029,7 @@ private fun DetailScreen(vm: ArchiveViewModel, details: GameDetails) {
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                             )
                         }
-                        TextButton(onClick = { openInBrowser(details.url) }) { Text("Open FitGirl page ↗") }
+                        TextButton(onClick = { openInBrowser(details.url) }) { Text("Open source page ↗") }
                     }
                 }
             }
@@ -943,6 +1063,13 @@ private fun DetailScreen(vm: ArchiveViewModel, details: GameDetails) {
                         )
                         if (magnet != null) {
                             TextButton(onClick = { copyToClipboard(magnet.url) }) { Text("Copy magnet link") }
+                        } else {
+                            Text(
+                                "This source does not expose a direct magnet (some use JS link generators). " +
+                                    "Use Torrent Search (Jackett/Prowlarr) for a direct magnet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PendingAmber,
+                            )
                         }
                     }
                 }

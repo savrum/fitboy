@@ -13,7 +13,16 @@ import okhttp3.OkHttpClient
 fun main() {
     val http = createHttpClient()
     val viewModel = ArchiveViewModel(
-        scraper = FitGirlScraper(http),
+        scrapers = Provider.entries.filter { it.baseUrl.isNotEmpty() }.associateWith { provider ->
+            FitGirlScraper(
+                http = http,
+                baseUrl = provider.baseUrl,
+                style = when (provider) {
+                    Provider.IGGGAMES, Provider.PCGAMESTORRENTS -> SiteStyle.UK_ARTICLE
+                    else -> SiteStyle.WORDPRESS_GRID
+                },
+            )
+        },
         torbox = TorBoxClient(http) { loadApiKey() },
         jd = JDownloaderClient(http) { loadSetting("jdBaseUrl", JDownloaderClient.DEFAULT_BASE_URL) },
         torznab = TorznabClient(
@@ -25,6 +34,7 @@ fun main() {
             baseUrlProvider = { loadSetting("torznabBaseUrl", TorznabClient.JACKETT_DEFAULT) },
             apiKeyProvider = { loadSetting("torznabApiKey") },
         ),
+        posterMatcher = PosterMatcher(http),
     )
 
     // FitGirl covers are hosted on imageban / wp.com; send a normal UA and referer.

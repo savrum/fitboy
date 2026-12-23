@@ -10,9 +10,14 @@ import io.ktor.http.URLBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Scrapes the public FitGirl Repacks WordPress pages (listing, search, post detail). */
-class FitGirlScraper(private val http: HttpClient) {
+enum class SiteStyle { WORDPRESS_GRID, UK_ARTICLE }
 
+/** Scrapes public WordPress game catalogues (FitGirl, Dodi, IGGGames, PCGamesTorrents). */
+class FitGirlScraper(
+    private val http: HttpClient,
+    val baseUrl: String = BASE_URL,
+    private val style: SiteStyle = SiteStyle.WORDPRESS_GRID,
+) {
     companion object {
         const val BASE_URL = "https://fitgirl-repacks.site"
 
@@ -26,7 +31,6 @@ class FitGirlScraper(private val http: HttpClient) {
         private val PAGED_PARAM = Regex("""[?&]paged=(\d+)""")
     }
 
-    /** Page 1 is the homepage (or first search results page). */
     suspend fun fetchPage(page: Int = 1, query: String? = null): PageResult = withContext(Dispatchers.Default) {
         val current = page.coerceAtLeast(1)
         val url = pageUrl(current, query)
@@ -34,34 +38,40 @@ class FitGirlScraper(private val http: HttpClient) {
         val doc = Ksoup.parse(html, url)
 
         val seen = LinkedHashSet<String>()
-        val games = doc.select("[id^=\"post-\"], article.post").mapNotNull { post ->
-            val titleEl = post.selectFirst(".entry-title") ?: return@mapNotNull null
-            val linkEl = titleEl.selectFirst("a[href]") ?: post.selectFirst(".thumbnail-link[href]")
-            val href = linkEl?.attr("href")?.trim().orEmpty()
-            val title = titleEl.text().trim()
+        val games = doc.select("[id^=\"post-\"], article.post, article.uk-article").mapNotNull { post ->
+            val titleEl = post.selectFirst(".entry-title") ?: post.selectFirst(".uk-article-title")
+            val title: String
+            val href: String
+            if (style == SiteStyle.UK_ARTICLE) {
+                title = post.selectFirst("meta[property=name]")?.attr("content")?.trim()
+                    ?: titleEl?.text()?.trim().orEmpty()
+                href = (titleEl?.selectFirst("a[href]") ?: post.selectFirst("a[href]"))?.attr("href")?.trim().orEmpty()
+            } else {
+                title = titleEl?.text()?.trim().orEmpty()
+                href = (titleEl?.selectFirst("a[href]") ?: post.selectFirst(".thumbnail-link[href]"))
+                    ?.attr("href")?.trim().orEmpty()
+            }
             if (title.isEmpty() || href.isEmpty() || !seen.add(href)) return@mapNotNull null
 
             val category = post.selectFirst(".entry-category a")?.text()?.trim()
                 ?: post.selectFirst(".cat-links a")?.text()?.trim()
-            // Skip site announcements and update digests; show repack posts only.
             if (category.equals("Uncategorized", ignoreCase = true) ||
                 category.equals("Updates Digest", ignoreCase = true)
             ) return@mapNotNull null
 
-            val img = post.selectFirst(".thumbnail-wrap img")
-                ?: post.selectFirst(".entry-content img[src*=imageban]")
-                ?: post.selectFirst(".entry-content img")
-                ?: post.selectFirst("img")
-            val imageUrl = img?.let { it.attr("src").ifBlank { it.attr("data-src") } }
-                ?.takeIf { !it.contains("tenor.com", ignoreCase = true) }
-                .orEmpty()
+            val imageUrl = coverImage(post)
+            val date = when (style) {
+                SiteStyle.UK_ARTICLE -> post.selectFirst("meta[property=datePublished]")?.attr("content")
+                    ?.substringBefore('T')?.trim()
+                SiteStyle.WORDPRESS_GRID -> post.selectFirst(".entry-date")?.text()?.trim()
+            }
 
             GameSummary(
                 title = title,
                 url = href,
                 imageUrl = imageUrl,
                 category = category,
-                date = post.selectFirst(".entry-date")?.text()?.trim(),
+                date = date,
             )
         }
 
@@ -72,17 +82,19 @@ class FitGirlScraper(private val http: HttpClient) {
         )
     }
 
-    /** Fetches a repack post and extracts its metadata, screenshots and magnet links. */
     suspend fun fetchGame(url: String): GameDetails = withContext(Dispatchers.Default) {
         val html = http.get(url).bodyAsText()
         val doc = Ksoup.parse(html, url)
         val content = doc.selectFirst(".entry-content")
+            ?: doc.selectFirst(".uk-article")
             ?: doc.selectFirst("article")
             ?: error("Could not find the repack content on the page")
         val title = doc.selectFirst("h1.entry-title")?.text()?.trim()
+            ?: doc.head().selectFirst("meta[property=og:title]")?.attr("content")?.trim()
             ?: doc.selectFirst("h1")?.text()?.trim()
             ?: doc.title().substringBefore(" - FitGirl")
         val imageUrl = doc.head().selectFirst("meta[property=og:image]")?.attr("content")?.trim()
+            ?: doc.selectFirst("[property=image] meta[property=url]")?.attr("content")?.trim()
             ?: content.selectFirst("img")?.attr("src")?.trim()
 
         GameDetails(
@@ -95,11 +107,27 @@ class FitGirlScraper(private val http: HttpClient) {
         )
     }
 
+    private fun coverImage(post: Element): String {
+        val raw = when (style) {
+            SiteStyle.UK_ARTICLE ->
+                post.selectFirst("[property=image] meta[property=url]")?.attr("content")?.trim()
+                    ?: post.selectFirst(".uk-text-center img")?.absUrl("src")
+                    ?: post.selectFirst("img")?.absUrl("src")
+            SiteStyle.WORDPRESS_GRID ->
+                post.selectFirst(".thumbnail-wrap img")?.attr("src")?.ifBlank { null }
+                    ?: post.selectFirst(".entry-content img[src*=imageban]")?.attr("src")
+                    ?: post.selectFirst(".entry-content figure img")?.absUrl("src")
+                    ?: post.selectFirst(".entry-content img")?.absUrl("src")
+                    ?: post.selectFirst("img")?.absUrl("src")
+        }.orEmpty()
+        return raw.takeIf { it.startsWith("http") && !it.contains("tenor.com", ignoreCase = true) }
+            .orEmpty()
+    }
+
     private fun pageUrl(page: Int, query: String?): String {
         val hasQuery = !query.isNullOrBlank()
-        // Plain paging uses /page/N/; WordPress search paging uses ?s=...&paged=N
         val path = if (page > 1 && !hasQuery) "page/$page/" else ""
-        return URLBuilder("$BASE_URL/$path").apply {
+        return URLBuilder("$baseUrl/$path").apply {
             if (hasQuery) {
                 parameters.append("s", query.trim())
                 if (page > 1) parameters.append("paged", page.toString())
@@ -109,9 +137,12 @@ class FitGirlScraper(private val http: HttpClient) {
 
     private fun parseTotalPages(doc: Document, current: Int): Int {
         var max = current
-        doc.select(".pagination .page-numbers, .paging-navigation .page-numbers, .nav-links .page-numbers")
+        doc.select(".page-numbers")
             .forEach { el ->
-                el.text().trim().toIntOrNull()?.let { max = maxOf(max, it) }
+                el.text().trim().replace(",", "").toIntOrNull()?.let { max = maxOf(max, it) }
+                val href = el.attr("href")
+                (PAGE_NUMBER.find(href) ?: PAGED_PARAM.find(href))?.groupValues?.getOrNull(1)
+                    ?.replace(",", "")?.toIntOrNull()?.let { max = maxOf(max, it) }
             }
         if (max <= current) {
             val nextHref = doc.selectFirst("a.next[href], link[rel=next][href]")?.attr("href").orEmpty()
@@ -136,7 +167,6 @@ class FitGirlScraper(private val http: HttpClient) {
             found.putIfAbsent(hash, MagnetLink(href, hash, source))
         }
 
-        // Fallback in case the site embeds magnet URIs outside of <a href>.
         if (found.isEmpty()) {
             MAGNET_ANY.findAll(rawHtml).forEach { match ->
                 val magnet = match.value.replace("&amp;", "&")
@@ -183,7 +213,7 @@ class FitGirlScraper(private val http: HttpClient) {
 
     private fun extractScreenshots(content: Element, primaryImage: String?): List<String> {
         return content.select("img")
-            .map { it.attr("src").trim() }
+            .map { it.absUrl("src") }
             .filter { src ->
                 src.startsWith("http") &&
                     src != primaryImage &&

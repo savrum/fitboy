@@ -102,6 +102,14 @@ data class JdPackage(
     val saveTo: String? = null,
 )
 
+enum class Provider(val label: String, val baseUrl: String) {
+    FITGIRL("FitGirl", FitGirlScraper.BASE_URL),
+    IGGGAMES("IGGGames", "https://igg-games.com"),
+    PCGAMESTORRENTS("PCGamesTorrents", "https://pcgamestorrents.com"),
+    DODIREPACKS("Dodi Repacks", "https://dodi-repacks.site"),
+    TORRENT_SEARCH("Torrent Search", ""),
+}
+
 enum class TorznabBackend { JACKETT, PROWLARR }
 
 data class TorrentResult(

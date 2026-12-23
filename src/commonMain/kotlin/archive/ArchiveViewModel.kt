@@ -18,15 +18,27 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
 /** Holds UI state and coordinates scraping + TorBox API calls. */
-enum class AppTab { CATALOGUE, TORRENT_SEARCH, JD_MONITOR }
+enum class WorkspaceTabKind { GAME, JD_MONITOR }
+
+data class WorkspaceTab(val id: String, val title: String, val kind: WorkspaceTabKind)
 
 /** Holds UI state and coordinates scraping + TorBox API calls + JDownloader. */
 class ArchiveViewModel(
-    private val scraper: FitGirlScraper,
+    private val scrapers: Map<Provider, FitGirlScraper>,
     private val torbox: TorBoxClient,
     private val jd: JDownloaderClient,
     private val torznab: TorznabClient,
+    private val posterMatcher: PosterMatcher,
 ) {
+    companion object {
+        const val INITIAL_PAGES = 5
+        const val JD_TAB_ID = "__jd_monitor__"
+    }
+
+    private val defaultScraper: FitGirlScraper get() = scrapers.getValue(Provider.FITGIRL)
+    private fun scraperFor(url: String): FitGirlScraper =
+        scrapers.values.firstOrNull { url.startsWith(it.baseUrl, ignoreCase = true) } ?: defaultScraper
+    private val activeScraper: FitGirlScraper get() = scrapers[activeProvider] ?: defaultScraper
     var apiKey by mutableStateOf(loadApiKey())
         private set
 
@@ -67,8 +79,20 @@ class ArchiveViewModel(
     var onlyIfCached by mutableStateOf(false)
     var checkCardsCache by mutableStateOf(false)
 
+    // Horizontal provider tabs + vertical right-side workspace tabs
+    var activeProvider by mutableStateOf(Provider.FITGIRL)
+        private set
+    var workspaceTabs by mutableStateOf(
+        listOf(WorkspaceTab(JD_TAB_ID, "JDownloader", WorkspaceTabKind.JD_MONITOR)),
+    )
+        private set
+    var activeTabId by mutableStateOf<String?>(null)
+        private set
+    val activeWorkspaceTab: WorkspaceTab? get() = workspaceTabs.firstOrNull { it.id == activeTabId }
+    var posterUrls by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
     // Settings (persisted locally)
-    var activeTab by mutableStateOf(AppTab.CATALOGUE)
     var jdBaseUrl by mutableStateOf(loadSetting("jdBaseUrl", JDownloaderClient.DEFAULT_BASE_URL))
     var jdDownloadDir by mutableStateOf(loadSetting("jdDownloadDir"))
     var installDir by mutableStateOf(loadSetting("installDir", "C:\\Games"))
@@ -140,10 +164,7 @@ class ArchiveViewModel(
     private var detailJob: Job? = null
     private var jdPollJob: Job? = null
     private val hashesByUrl = mutableMapOf<String, String>()
-
-    companion object {
-        const val INITIAL_PAGES = 5
-    }
+    private val detailsCache = mutableMapOf<String, GameDetails>()
 
     init {
         loadInitialPages(INITIAL_PAGES)
@@ -272,12 +293,12 @@ class ArchiveViewModel(
         scope.launch {
             torrentSearching = true
             torrentError = null
-            val result = runCatching { torznab.search("ubuntu") }
+            val result = runCatching { torznab.testConnection() }
             torrentSearching = false
-            torrentStatus = if (result.isSuccess) {
+            torrentStatus = if (result.getOrDefault(false)) {
                 "Connected to ${torznabBackend.name} at $torznabBaseUrl"
             } else {
-                "Cannot query ${torznabBackend.name} at $torznabBaseUrl: ${friendlyError(result.exceptionOrNull()!!)}"
+                "Cannot query ${torznabBackend.name} at $torznabBaseUrl: ${friendlyError(result.exceptionOrNull() ?: IllegalStateException("no response"))}"
             }
         }
     }
@@ -292,6 +313,7 @@ class ArchiveViewModel(
             try {
                 val results = torznab.search(q)
                 torrentResults = results
+                resolvePosters(results.take(12).map { it.key to it.title })
                 if (results.isEmpty()) torrentStatus = "No results for '$q'"
                 if (apiKey.isNotBlank()) {
                     val hashes = results.mapNotNull { it.infoHash }
@@ -396,9 +418,64 @@ class ArchiveViewModel(
         loadInitialPages(INITIAL_PAGES)
     }
 
+    fun selectProvider(provider: Provider) {
+        activeProvider = provider
+        activeTabId = null
+        searchText = ""
+        activeQuery = null
+        clearDetailState()
+        if (provider == Provider.TORRENT_SEARCH) {
+            loadJob?.cancel()
+            games = emptyList()
+            loadedPages = 0
+            totalPages = 1
+            loading = false
+        } else {
+            loadInitialPages(INITIAL_PAGES)
+        }
+    }
+
+    fun posterFor(game: GameSummary): String? =
+        posterUrls[game.url] ?: game.imageUrl.ifBlank { null }
+
+    fun posterForResult(result: TorrentResult): String? = posterUrls[result.key]
+
+    private suspend fun rememberPosters(newGames: List<GameSummary>) {
+        val additions = mutableMapOf<String, String>()
+        val missing = mutableListOf<Pair<String, String>>()
+        newGames.forEach { game ->
+            if (game.imageUrl.isNotBlank()) {
+                posterMatcher.remember(game.title, game.imageUrl)
+                additions[game.url] = game.imageUrl
+            } else {
+                missing += game.url to game.title
+            }
+        }
+        if (additions.isNotEmpty()) posterUrls = posterUrls + additions
+        if (missing.isNotEmpty()) resolvePosters(missing)
+    }
+
+    private fun resolvePosters(keys: List<Pair<String, String>>) {
+        scope.launch {
+            val limiter = Semaphore(3)
+            coroutineScope {
+                keys.take(12).forEach { (key, title) ->
+                    launch {
+                        limiter.withPermit {
+                            posterMatcher.findPoster(title)?.let { url ->
+                                posterUrls = posterUrls + (key to url)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /** Loads page 1 immediately, then the remaining [pagesToLoad] pages in parallel. */
     fun loadInitialPages(pagesToLoad: Int = INITIAL_PAGES) {
         loadJob?.cancel()
+        val scraper = activeScraper
         loadJob = scope.launch {
             loading = true
             loadingMore = false
@@ -432,6 +509,7 @@ class ArchiveViewModel(
     /** Appends the next page when the user scrolls near the end of the grid. */
     fun loadNextPage() {
         if (loading || loadingMore || !hasMore || loadJob?.isActive == true) return
+        val scraper = activeScraper
         loadJob = scope.launch {
             loadingMore = true
             error = null
@@ -449,9 +527,11 @@ class ArchiveViewModel(
         }
     }
 
-    private fun appendPage(result: PageResult) {
+    private suspend fun appendPage(result: PageResult) {
         val known = games.mapTo(HashSet()) { it.url }
-        games = games + result.games.filter { known.add(it.url) }
+        val fresh = result.games.filter { known.add(it.url) }
+        games = games + fresh
+        rememberPosters(fresh)
         loadedPages = maxOf(loadedPages, result.currentPage)
         totalPages = result.totalPages
     }
@@ -463,26 +543,45 @@ class ArchiveViewModel(
         }
     }
 
-    fun openGame(game: GameSummary) {
+    private fun clearDetailState() {
         detailJob?.cancel()
         selected = null
-        addResult = null
         detailError = null
+        detailLoading = false
+        addResult = null
         addedTorrentId = null
         torrentFiles = emptyList()
         selectedFileIds = emptySet()
         fileMessage = null
+        jdActionMessage = null
+        installResult = null
+        installerPath = ""
+    }
+
+    private suspend fun loadDetails(url: String): GameDetails {
+        detailsCache[url]?.let { return it }
+        val details = scraperFor(url).fetchGame(url)
+        detailsCache[url] = details
+        details.infoHash?.let { hashesByUrl[details.url] = it }
+        return details
+    }
+
+    private suspend fun onDetailsLoaded(details: GameDetails) {
+        selected = details
+        details.imageUrl?.let { posterMatcher.remember(details.title, it) }
+        if (details.infoHash != null && apiKey.isNotBlank()) {
+            checkHashes(listOf(details.infoHash!!))
+            if (cacheStateFor(details) == CacheState.CACHED) loadFilesForSelected()
+        }
+    }
+
+    /** Left-click: quick-view modal over the current catalogue. */
+    fun openGame(game: GameSummary) {
+        clearDetailState()
         detailLoading = true
-        activeTab = AppTab.CATALOGUE
         detailJob = scope.launch {
             try {
-                val details = scraper.fetchGame(game.url)
-                details.infoHash?.let { hashesByUrl[details.url] = it }
-                selected = details
-                if (details.infoHash != null && apiKey.isNotBlank()) {
-                    checkHashes(listOf(details.infoHash!!))
-                    if (cacheStateFor(details) == CacheState.CACHED) loadFilesForSelected()
-                }
+                onDetailsLoaded(loadDetails(game.url))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -493,18 +592,49 @@ class ArchiveViewModel(
         }
     }
 
+    /** Middle-click (or "Open in new tab"): dedicated tab on the right-side strip. */
+    fun openGameInNewTab(game: GameSummary) {
+        if (workspaceTabs.none { it.id == game.url }) {
+            workspaceTabs = workspaceTabs + WorkspaceTab(game.url, game.title, WorkspaceTabKind.GAME)
+        }
+        activateTab(game.url)
+    }
+
+    fun activateTab(id: String) {
+        if (activeTabId == id && (id == JD_TAB_ID || selected != null)) return
+        activeTabId = id
+        clearDetailState()
+        val tab = workspaceTabs.firstOrNull { it.id == id } ?: return
+        if (tab.kind == WorkspaceTabKind.GAME) {
+            detailLoading = true
+            detailJob = scope.launch {
+                try {
+                    onDetailsLoaded(loadDetails(id))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    detailError = friendlyError(e)
+                } finally {
+                    detailLoading = false
+                }
+            }
+        }
+    }
+
+    fun closeTab(id: String) {
+        if (id == JD_TAB_ID) return
+        workspaceTabs = workspaceTabs.filterNot { it.id == id }
+        if (activeTabId == id) {
+            activeTabId = null
+            goBack()
+        }
+    }
+
+    fun showJdMonitor() = activateTab(JD_TAB_ID)
+
     fun goBack() {
-        detailJob?.cancel()
-        selected = null
-        detailError = null
-        addResult = null
-        addedTorrentId = null
-        torrentFiles = emptyList()
-        selectedFileIds = emptySet()
-        fileMessage = null
-        jdActionMessage = null
-        installResult = null
-        installerPath = ""
+        activeTabId = null
+        clearDetailState()
     }
 
     fun refreshCacheStatus() {
@@ -682,7 +812,7 @@ class ArchiveViewModel(
                 missing.forEach { game ->
                     launch {
                         limiter.withPermit {
-                            runCatching { scraper.fetchGame(game.url).infoHash }
+                            runCatching { scraperFor(game.url).fetchGame(game.url).infoHash }
                                 .getOrNull()
                                 ?.let { hashesByUrl[game.url] = it }
                         }
