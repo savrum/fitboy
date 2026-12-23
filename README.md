@@ -54,7 +54,7 @@ TorBox has **no public torrent search API** (`/v1/api/downloads/search` only sea
 
 1. Install **Jackett** (`http://127.0.0.1:9117`, Windows installer) or **Prowlarr** (`http://127.0.0.1:9696`, Windows installer) and add your public indexers in its web UI.
 2. In the app's *Torrent Search* tab pick the backend, set the URL and indexer API key, and click **Test**.
-   - **Jackett** queries `/api/v2.0/Indexers/all/Search?apikey=...&q=...` (Torznab XML, built-in `all` aggregate indexer).
+   - **Jackett** queries `/api/v2.0/indexers/all/results?apikey=...&query=...` (Jackett's JSON API, `all` aggregate indexer), reading `MagnetUri`, `Link`, `Size`, `Seeders`, `Peers`, `Tracker`. *Test* also lists configured indexers from `/api/v2.0/indexers`; a diagnostic line under the status shows the exact endpoint and result count.
    - **Prowlarr** queries `/api/v1/search?query=...` with `X-Api-Key` (JSON).
 3. Search by game name → results show title, indexer, size, seeders/leechers and a TorBox **Cached** badge (batch `checkcached` by info hash).
 4. **Add to TorBox** sends the magnet through the existing flow, loads the torrent's file list, lets you select files, and **Send selected to JDownloader** hands the chosen `requestdl` permalinks to JD2.

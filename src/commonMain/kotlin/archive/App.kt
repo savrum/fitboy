@@ -454,6 +454,15 @@ private fun TorrentSearchScreen(vm: ArchiveViewModel) {
         vm.torrentStatus?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = CachedGreen)
         }
+        vm.torrentDiagnostic?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         vm.torrentError?.let { ErrorBanner(it, onDismiss = { vm.clearTorrentError() }) }
 
         LazyColumn(

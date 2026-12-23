@@ -149,6 +149,8 @@ class ArchiveViewModel(
         private set
     var torrentStatus by mutableStateOf<String?>(null)
         private set
+    var torrentDiagnostic by mutableStateOf<String?>(null)
+        private set
     var searchCacheStates by mutableStateOf<Map<String, CacheState>>(emptyMap())
         private set
     var searchTorrentIds by mutableStateOf<Map<String, Long>>(emptyMap())
@@ -343,6 +345,7 @@ class ArchiveViewModel(
             val result = runCatching { torznab.testConnection() }
             torrentSearching = false
             val configured = runCatching { torznab.configuredIndexers() }.getOrDefault(emptyList())
+            torrentDiagnostic = torznab.lastDiagnostic
             torrentStatus = if (result.getOrDefault(false)) {
                 val indexers = if (configured.isNotEmpty()) " — enabled: ${configured.joinToString(", ")}" else " — no public indexers enabled yet!"
                 "Connected to ${torznabBackend.name} at $torznabBaseUrl$indexers"
@@ -359,9 +362,11 @@ class ArchiveViewModel(
             torrentSearching = true
             torrentError = null
             torrentStatus = null
+            torrentDiagnostic = null
             try {
                 val results = torznab.search(q)
                 torrentResults = results
+                torrentDiagnostic = torznab.lastDiagnostic
                 resolvePosters(results.take(12).map { it.key to it.title })
                 if (results.isEmpty()) torrentStatus = "No results for '$q'"
                 if (apiKey.isNotBlank()) {
@@ -375,6 +380,7 @@ class ArchiveViewModel(
                 }
             } catch (e: Exception) {
                 torrentError = friendlyError(e)
+                torrentDiagnostic = torznab.lastDiagnostic
             } finally {
                 torrentSearching = false
             }
